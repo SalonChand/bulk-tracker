@@ -841,6 +841,31 @@ view.addEventListener('input', (e) => {
 /* ---------------- Boot ---------------- */
 if (!S.profile.set) tab = 'plan';
 render(false);
+playWelcome();
+
+function playWelcome() {
+  const w = $('#welcome'); if (!w) return;
+  const h = new Date().getHours();
+  const name = S.profile.name.trim();
+  let sub;
+  if (!S.profile.set) sub = "Let's set up your targets";
+  else if (S.active) sub = `Your ${S.active.dayName} workout is waiting`;
+  else {
+    const days = S.trainMode === 'home' ? HOME_PROGRAM : PROGRAM;
+    const trained = S.workouts.some((x) => x.date === today());
+    sub = trained ? 'Great work today. Now eat up 🍛' : `Up next: ${days[nextDayIndex(days)].name} 💪`;
+  }
+  $('#wl-greet').textContent = name ? (h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') : 'Welcome to';
+  $('#wl-name').textContent = name || 'BulkUp';
+  $('#wl-sub').textContent = sub;
+  let gone = false;
+  const done = () => {
+    if (gone) return; gone = true;
+    w.classList.add('out'); setTimeout(() => w.remove(), 500);
+  };
+  w.addEventListener('click', done);
+  setTimeout(done, matchMedia('(prefers-reduced-motion: reduce)').matches ? 900 : 2500);
+}
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
