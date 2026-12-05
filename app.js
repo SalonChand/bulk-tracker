@@ -90,7 +90,10 @@ function setHeader(title, extra = '', eyebrow = '') {
   $('#topbar-extra').innerHTML = extra;
   const eb = $('#eyebrow'); eb.textContent = eyebrow; eb.hidden = !eyebrow;
 }
-function syncTabbar() { document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab)); }
+function syncTabbar() {
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.body.classList.toggle('on-home', tab === 'home');
+}
 function render(animate = true) {
   syncTabbar();
   if (tab !== 'train') closeGuided();
@@ -113,8 +116,99 @@ addEventListener('scroll', () => topbar.classList.toggle('scrolled', scrollY > 3
 const QI = {
   food: '<path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M7 7c0-1.5 1-1.5 1-3M12 7c0-1.5 1-1.5 1-3M17 7c0-1.5 1-1.5 1-3"/>',
   weight: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8.5 10a4 4 0 0 1 7 0M12 10l1.5-2"/>',
+  dumbbell: '<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>',
 };
 const SHARE_ICON = '<svg class="share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg>';
+
+const QUOTES = [
+  'Small sets, big results.', 'Eat. Train. Sleep. Repeat.', 'One more rep than last time.',
+  'Consistency beats intensity.', 'Strong is built, not born.', 'Dal bhat power, 24 hour. 🍛',
+  'Progress, not perfection.', 'Show up. That\'s half the work.', 'Your future self is watching.',
+  'Slow gains are still gains.', 'Fuel the work, then do the work.', 'The plank doesn\'t hold itself.',
+  'Discipline is choosing what you want most.', 'Every rep is a vote for who you want to be.',
+];
+
+const LEVELS = ['Rookie', 'Starter', 'Regular', 'Grinder', 'Machine', 'Beast', 'Iron', 'Titan', 'Legend', 'Himalayan'];
+const xpForLevel = (n) => 50 * (n - 1) * (n + 2); // L2=200, L3=500, L4=900, L5=1400 …
+
+function bulkStart() {
+  if (S.startDate) return S.startDate;
+  const dates = [...S.workouts.map((w) => w.date), ...Object.keys(S.weights), ...Object.keys(S.food)].sort();
+  return dates[0] || today();
+}
+const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+
+function missionsFor(date, t = targets()) {
+  const trained = S.workouts.some((w) => w.date === date);
+  const protein = dayTotals(date).p;
+  return { train: trained, protein: protein >= t.protein, weight: S.weights[date] != null, proteinG: protein };
+}
+const missionCount = (m) => (m.train ? 1 : 0) + (m.protein ? 1 : 0) + (m.weight ? 1 : 0);
+
+// A "good day" = at least 2 of the 3 missions. Today doesn't break the streak until it's over.
+function streakInfo() {
+  const t = targets(); const td = today();
+  let d = missionCount(missionsFor(td, t)) >= 2 ? td : addDays(td, -1);
+  let current = 0;
+  while (missionCount(missionsFor(d, t)) >= 2) { current++; d = addDays(d, -1); }
+  let best = 0, run = 0;
+  for (let x = bulkStart(); x <= td; x = addDays(x, 1)) {
+    if (missionCount(missionsFor(x, t)) >= 2) { run++; best = Math.max(best, run); } else run = 0;
+  }
+  return { current, best: Math.max(best, current) };
+}
+
+function progressStats() {
+  const t = targets(); const td = today();
+  let xp = 0;
+  const sets = S.workouts.flatMap((w) => w.exercises.flatMap((e) => e.sets.map((s) => ({ ...s, name: e.name, unit: e.unit || 'kg' }))));
+  xp += S.workouts.length * 100 + sets.length * 2;
+  xp += Object.keys(S.weights).length * 10;
+  let proteinDays = 0, perfectDays = 0;
+  for (let d = bulkStart(); d <= td; d = addDays(d, 1)) {
+    const m = missionsFor(d, t);
+    if (S.food[d]?.length) xp += 20;
+    if (m.protein) { xp += 30; proteinDays++; }
+    if (missionCount(m) === 3) { xp += 50; perfectDays++; }
+  }
+  let level = 1; while (xp >= xpForLevel(level + 1)) level++;
+  const pushReps = sets.filter((s) => /push-up/i.test(s.name)).reduce((n, s) => n + (s.r || 0), 0);
+  const bestPlank = Math.max(0, ...sets.filter((s) => /plank/i.test(s.name) && s.unit === 'sec').map((s) => s.r || 0));
+  const st = streakInfo();
+  const wDates = Object.keys(S.weights).sort();
+  const firstAvg = wDates.length ? windowAvg(addDays(wDates[0], 6), 7, 1) : null;
+  const nowAvg = windowAvg(td, 7, 1);
+  const gained = firstAvg != null && nowAvg != null ? nowAvg - firstAvg : 0;
+  const badges = [
+    { id: 'first', icon: '🥇', name: 'First workout', have: S.workouts.length, need: 1 },
+    { id: 'w10', icon: '🏋️', name: '10 workouts', have: S.workouts.length, need: 10 },
+    { id: 'push100', icon: '💪', name: '100 push-ups', have: pushReps, need: 100 },
+    { id: 'plank60', icon: '🧱', name: 'Plank Pro (60 s)', have: bestPlank, need: 60 },
+    { id: 'streak7', icon: '🔥', name: '7-day streak', have: st.best, need: 7 },
+    { id: 'protein7', icon: '🍗', name: 'Protein week', have: proteinDays, need: 7 },
+    { id: 'scale14', icon: '⚖️', name: '14 weigh-ins', have: wDates.length, need: 14 },
+    { id: 'gain1', icon: '📈', name: '+1 kg gained', have: Math.max(0, r1(gained)), need: 1 },
+    { id: 'perfect', icon: '⭐', name: 'Perfect day', have: perfectDays, need: 1 },
+    { id: 'push500', icon: '🦾', name: '500 push-ups', have: pushReps, need: 500 },
+  ].map((b) => ({ ...b, earned: b.have >= b.need }));
+  return { xp, level, badges, streak: st };
+}
+
+function confetti() {
+  const colors = ['#e76624', '#338ced', '#0aac23', '#f2a600', '#ee7fac', '#9887ef'];
+  const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 70; i++) {
+    const p = document.createElement('i');
+    p.style.left = `${Math.random() * 100}%`;
+    p.style.background = colors[i % colors.length];
+    p.style.animationDelay = `${Math.random() * 0.4}s`;
+    p.style.animationDuration = `${1.6 + Math.random() * 1.2}s`;
+    p.style.setProperty('--x', `${(Math.random() - 0.5) * 160}px`);
+    p.style.setProperty('--r', `${Math.random() * 720 - 360}deg`);
+    box.appendChild(p);
+  }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 3200);
+}
 
 function ringsSVG(rings, label) {
   const size = 150, sw = 15, gap = 3; let out = '';
@@ -122,7 +216,7 @@ function ringsSVG(rings, label) {
     const rad = size / 2 - sw / 2 - k * (sw + gap); const c = 2 * Math.PI * rad;
     const pct = Math.max(0, Math.min(1, r.pct));
     out += `<circle class="track" cx="75" cy="75" r="${rad}" stroke="${r.color}" stroke-width="${sw}"/>`;
-    if (pct > 0) out += `<circle class="prog" cx="75" cy="75" r="${rad}" stroke="${r.color}" stroke-width="${sw}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - pct)).toFixed(1)}"/>`;
+    if (pct > 0) out += `<circle class="prog" cx="75" cy="75" r="${rad}" stroke="${r.color}" stroke-width="${sw}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${c.toFixed(1)}" data-off="${(c * (1 - pct)).toFixed(1)}"/>`;
   });
   return `<div class="rings"><svg viewBox="0 0 150 150" role="img" aria-label="${esc(label)}">${out}</svg></div>`;
 }
@@ -130,7 +224,7 @@ function ringsSVG(rings, label) {
 function weekDays() {
   const t = today(); const start = addDays(t, -parseD(t).getDay()); // week starts Sunday
   const done = new Set(S.workouts.map((w) => w.date));
-  return Array.from({ length: 7 }, (_, i) => { const d = addDays(start, i); return { d, on: done.has(d), isToday: d === t, future: d > t }; });
+  return Array.from({ length: 7 }, (_, i) => { const d = addDays(start, i); return { d, on: done.has(d), isToday: d === t }; });
 }
 
 function sparkSVG() {
@@ -144,34 +238,97 @@ function sparkSVG() {
   return `<svg class="spark" viewBox="0 0 120 40" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${x(last.i)}" cy="${y(last.v)}" r="4" fill="var(--accent)" stroke="var(--surface-1)" stroke-width="2"/></svg>`;
 }
 
+function animateHome() {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    view.querySelectorAll('.rings .prog[data-off]').forEach((c) => { c.style.strokeDashoffset = c.dataset.off; });
+    view.querySelectorAll('.xp-fill[data-w]').forEach((e) => { e.style.width = e.dataset.w; });
+    view.querySelectorAll('.m-bar i[data-w]').forEach((e) => { e.style.width = e.dataset.w; });
+  }));
+  view.querySelectorAll('[data-count]').forEach((el) => {
+    const to = Number(el.dataset.count); const t0 = performance.now(); const dur = 900;
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur); const e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmtN(to * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
 function viewHome() {
   const now = new Date(); const h = now.getHours();
   const greet = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   const name = S.profile.name ? `, ${S.profile.name}` : '';
   setHeader(`${greet}${name}`, '', now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }));
 
-  const t = targets(); const tot = dayTotals(today());
+  const td = today(); const t = targets(); const tot = dayTotals(td);
   const week = weekDays(); const sessions = week.filter((d) => d.on).length; const weekGoal = 4;
   const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const dayNo = daysBetween(bulkStart(), td) + 1;
+  const quote = QUOTES[(daysBetween('2026-01-01', td) % QUOTES.length + QUOTES.length) % QUOTES.length];
 
-  // next workout
+  // hero workout
   const home = S.trainMode === 'home'; const days = home ? HOME_PROGRAM : PROGRAM;
   const nd = days[nextDayIndex(days)];
-  const exNames = nd.exercises.map((e) => (home ? HOME_EX[S.homeChoice[e.key] || e.def].name : e.name));
-  const trainedToday = week.find((d) => d.isToday)?.on;
+  const firstVar = home ? HOME_EX[S.homeChoice[nd.exercises[0].key] || nd.exercises[0].def] : null;
+  const estMin = Math.round(nd.exercises.reduce((n, e) => n + e.sets * (45 + e.rest), 0) / 60);
+  const m = missionsFor(td, t); const done = missionCount(m);
+  const ps = progressStats();
+  const lvlFrom = xpForLevel(ps.level), lvlTo = xpForLevel(ps.level + 1);
+  const lvlPct = Math.round(((ps.xp - lvlFrom) / (lvlTo - lvlFrom)) * 100);
+  const nextBadge = ps.badges.filter((b) => !b.earned).sort((a, b) => b.have / b.need - a.have / a.need)[0];
 
   // weight
-  const w0 = windowAvg(today(), 7, 1), w1 = windowAvg(addDays(today(), -7), 7, 1);
+  const w0 = windowAvg(td, 7, 1), w1 = windowAvg(addDays(td, -7), 7, 1);
   const wd = w0 != null && w1 != null ? w0 - w1 : null;
 
+  const heroBg = firstVar ? `style="--hero:url('${firstVar.images[1]}')"` : '';
+  const heroBtn = S.active
+    ? `<button class="btn go block hero-btn" data-action="goto" data-tab="train" type="button">▶ Resume ${esc(S.active.dayName)}</button>`
+    : m.train
+      ? `<button class="btn block hero-btn ghost-light" data-action="start" data-day="${nd.id}" type="button">✓ Trained today · go again</button>`
+      : `<button class="btn go block hero-btn" data-action="start" data-day="${nd.id}" type="button">▶ Start workout</button>`;
+
+  const mRow = (ok, label, right, tabName, extra = '') => `
+    <button class="m-row ${ok ? 'ok' : ''}" data-action="goto" data-tab="${tabName}" type="button">
+      <span class="m-check">${ok ? '✓' : ''}</span>
+      <span class="m-label">${label}${extra}</span>
+      <span class="m-right">${right}</span>
+    </button>`;
+
   view.innerHTML = `
+    <div class="quote">“${esc(quote)}”</div>
+
     ${!standalone && !S.hideInstall ? `<div class="card install stack">
       <div class="row between"><h3>Install BulkUp on your iPhone</h3><button class="icon-btn" style="color:var(--text-secondary);font-size:18px" data-action="hide-install" aria-label="Dismiss" type="button">✕</button></div>
-      <div class="muted">${isIOS ? `In Safari, tap ${SHARE_ICON} <b style="color:#fff">Share</b>, then <b style="color:#fff">Add to Home Screen</b>. It opens full-screen like a normal app and works offline.` : 'Open this page in Safari on your iPhone, tap Share, then Add to Home Screen.'}</div>
+      <div class="muted">${isIOS ? `In Safari, tap ${SHARE_ICON} <b style="color:#fff">Share</b>, then <b style="color:#fff">Add to Home Screen</b>.` : 'Open this page in Safari on your iPhone, tap Share, then Add to Home Screen.'}</div>
     </div>` : ''}
 
     ${!S.profile.set ? `<div class="card stack"><h3>Set up your targets</h3><div class="muted">Enter your weight, height and age to get your calorie and protein goals.</div><button class="btn primary block" data-action="goto" data-tab="plan" type="button">Set up</button></div>` : ''}
+
+    <div class="hero ${firstVar ? '' : 'gym'}" ${heroBg}>
+      <div class="hero-shade"></div>
+      ${firstVar ? '' : `<svg class="hero-ico" viewBox="0 0 24 24">${QI.dumbbell}</svg>`}
+      <div class="hero-content">
+        <div class="hero-day">DAY ${dayNo} OF YOUR BULK</div>
+        <div class="hero-title">${home ? '🏠' : '🏋️'} ${esc(S.active ? S.active.dayName : nd.name)}</div>
+        <div class="hero-meta">${nd.exercises.length} exercises · ~${estMin} min${firstVar ? ` · starts with ${esc(firstVar.name)}` : ''}</div>
+        ${heroBtn}
+      </div>
+    </div>
+
+    <div class="card missions">
+      <div class="row between" style="margin-bottom:6px">
+        <div class="streak ${ps.streak.current ? 'lit' : ''}"><span class="flame">🔥</span><b class="num">${ps.streak.current}</b><span>day streak</span></div>
+        <span class="muted small">${done}/3 today</span>
+      </div>
+      ${mRow(m.train, 'Train', m.train ? 'Done' : `${esc(nd.name)} ›`, 'train')}
+      ${mRow(m.protein, `Hit ${t.protein} g protein`, `${fmtN(m.proteinG)} g`, 'today', `<span class="m-bar"><i data-w="${Math.min(100, Math.round((m.proteinG / t.protein) * 100))}%"></i></span>`)}
+      ${mRow(m.weight, 'Log your weight', m.weight ? `${S.weights[td]} kg` : 'Not yet ›', 'weight')}
+      <div class="week" style="margin-top:14px">${week.map((d) => `<div class="d ${d.isToday ? 'today' : ''}">${'SMTWTFS'[parseD(d.d).getDay()]}<span class="dot ${d.on ? 'on' : ''}">${d.on ? '✓' : ''}</span></div>`).join('')}</div>
+      <div class="muted small" style="margin-top:10px">2 of 3 missions keeps your streak alive · best ${ps.streak.best} days</div>
+    </div>
 
     <div class="card rings-card tap" data-action="goto" data-tab="today" role="button" aria-label="Open food log">
       ${ringsSVG([
@@ -180,30 +337,29 @@ function viewHome() {
         { pct: sessions / weekGoal, color: 'var(--good)' },
       ], `Calories ${Math.round(tot.kcal)} of ${t.kcal}, protein ${Math.round(tot.p)} of ${t.protein} grams, ${sessions} of ${weekGoal} workouts this week`)}
       <div class="ring-legend">
-        <div><div class="k c-kcal">Calories</div><div class="v">${fmtN(tot.kcal)}<small> / ${fmtN(t.kcal)}</small></div></div>
-        <div><div class="k c-prot">Protein</div><div class="v">${fmtN(tot.p)}<small> / ${t.protein} g</small></div></div>
+        <div><div class="k c-kcal">Calories</div><div class="v"><span data-count="${Math.round(tot.kcal)}">0</span><small> / ${fmtN(t.kcal)}</small></div></div>
+        <div><div class="k c-prot">Protein</div><div class="v"><span data-count="${Math.round(tot.p)}">0</span><small> / ${t.protein} g</small></div></div>
         <div><div class="k c-work">Workouts</div><div class="v">${sessions}<small> / ${weekGoal} this week</small></div></div>
       </div>
     </div>
 
+    <div class="card level">
+      <div class="row between">
+        <div><div class="eyebrow">Level ${ps.level}</div><div class="lvl-name">${LEVELS[Math.min(ps.level, LEVELS.length) - 1]}</div></div>
+        <div class="lvl-badge num">${ps.level}</div>
+      </div>
+      <div class="xp"><div class="xp-fill" data-w="${lvlPct}%"></div></div>
+      <div class="row between muted small"><span><span data-count="${ps.xp}">0</span> XP</span><span>${fmtN(lvlTo - ps.xp)} XP to Level ${ps.level + 1}</span></div>
+      <div class="badges">${ps.badges.map((b) => `
+        <button class="badge-tile ${b.earned ? 'earned' : ''}" data-badge="${b.id}" type="button" aria-label="${esc(b.name)}${b.earned ? ' earned' : ' locked'}">
+          <span class="b-ico">${b.icon}</span><span class="b-name">${esc(b.name)}</span>
+        </button>`).join('')}</div>
+      ${nextBadge ? `<div class="next-badge"><span>Next: ${nextBadge.icon} ${esc(nextBadge.name)}</span><span class="num">${fmtN(Math.min(nextBadge.have, nextBadge.need))}/${fmtN(nextBadge.need)}</span></div>` : '<div class="next-badge">All badges earned. Legend status. 🏆</div>'}
+    </div>
+
     <div class="quick">
       <button data-action="goto" data-tab="today" type="button"><span class="qi" style="background:var(--accent-2)"><svg viewBox="0 0 24 24">${QI.food}</svg></span><b>Log food</b><span class="muted small">${fmtN(Math.max(0, t.kcal - tot.kcal))} kcal left</span></button>
-      <button data-action="goto" data-tab="weight" type="button"><span class="qi" style="background:var(--accent)"><svg viewBox="0 0 24 24">${QI.weight}</svg></span><b>Log weight</b><span class="muted small">${S.weights[today()] != null ? `Today: ${S.weights[today()]} kg` : 'Not logged today'}</span></button>
-    </div>
-
-    <div class="section-label">${S.active ? 'In progress' : trainedToday ? 'Done today' : 'Up next'}</div>
-    <div class="card">
-      ${S.active ? `
-        <div class="row between"><h3>${esc(S.active.dayName)}</h3><span class="badge">Live</span></div>
-        <div class="muted small" style="margin:6px 0 14px">${S.active.exercises.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0)} of ${S.active.exercises.reduce((n, e) => n + e.sets.length, 0)} sets done</div>
-        <button class="btn go block" data-action="goto" data-tab="train" type="button">Resume workout</button>` : `
-        <div class="row between"><h3>${home ? '🏠' : '🏋️'} ${esc(nd.name)}</h3>${trainedToday ? '<span class="badge">✓ Trained today</span>' : `<span class="muted small">${nd.exercises.length} exercises</span>`}</div>
-        <ul class="next-list">${exNames.slice(0, 4).map((n) => `<li>${esc(n)}</li>`).join('')}${exNames.length > 4 ? `<li>+ ${exNames.length - 4} more</li>` : ''}</ul>
-        <button class="btn go block" data-action="start" data-day="${nd.id}" type="button">Start workout</button>`}
-    </div>
-
-    <div class="card">
-      <div class="week">${week.map((d) => `<div class="d ${d.isToday ? 'today' : ''}">${'SMTWTFS'[parseD(d.d).getDay()]}<span class="dot ${d.on ? 'on' : ''}">${d.on ? '✓' : ''}</span></div>`).join('')}</div>
+      <button data-action="goto" data-tab="weight" type="button"><span class="qi" style="background:var(--accent)"><svg viewBox="0 0 24 24">${QI.weight}</svg></span><b>Log weight</b><span class="muted small">${S.weights[td] != null ? `Today: ${S.weights[td]} kg` : 'Not logged today'}</span></button>
     </div>
 
     <div class="section-label">Weight</div>
@@ -214,6 +370,13 @@ function viewHome() {
       </div>
       <div class="row">${sparkSVG()}<span class="chev">›</span></div>
     </div>`;
+
+  animateHome();
+  view.querySelectorAll('[data-badge]').forEach((btn) => btn.addEventListener('click', () => {
+    const b = ps.badges.find((x) => x.id === btn.dataset.badge);
+    toast(b.earned ? `${b.icon} ${b.name}: earned!` : `${b.icon} ${b.name}: ${fmtN(Math.min(b.have, b.need))}/${fmtN(b.need)}`);
+  }));
+  if (done === 3 && S.confettiDay !== td) { S.confettiDay = td; save(); setTimeout(() => { confetti(); toast('All 3 missions done! 🎉'); }, 500); }
 }
 
 /* ======================================================================
@@ -1092,7 +1255,7 @@ document.addEventListener('click', (e) => {
     case 'adjust': S.calAdjust += Number(el.dataset.amt); S.lastAdjust = today(); save(); toast(`Target now ${fmtN(targets().kcal)} kcal`); viewWeight(); break;
     // plan
     case 'set': { const f = el.dataset.field; S.profile[f] = f === 'sex' ? el.dataset.v : Number(el.dataset.v); save(); viewPlan(); break; }
-    case 'confirm-profile': S.profile.set = true; save(); toast('Targets saved'); viewPlan(); break;
+    case 'confirm-profile': S.profile.set = true; S.startDate ||= today(); save(); toast('Targets saved'); viewPlan(); break;
     case 'reset-adjust': S.calAdjust = 0; S.lastAdjust = null; save(); viewPlan(); break;
     case 'use-weight': S.profile.weight = Number(el.dataset.v); save(); viewPlan(); break;
     case 'export': exportData(); break;
