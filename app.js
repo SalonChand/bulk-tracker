@@ -1172,22 +1172,35 @@ const segBar = () => `<div class="seg" role="group" aria-label="Progress section
 </div>`;
 
 /* ---------- Water + sleep (Home card) ---------- */
-const WATER_GOAL = 8;
-const DROP = '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>';
+const BOTTLE_ML = 800;
+const waterGoal = () => S.waterGoal || 2400; // ml, default 3 bottles
+const fmtL = (ml) => `${r1(ml / 1000)} L`;
+// one-time: older versions stored glasses (~250 ml each)
+if (S.water && S.waterUnit !== 'ml') { Object.keys(S.water).forEach((d) => { S.water[d] = S.water[d] * 250; }); S.waterUnit = 'ml'; save(); }
+
+function bottleSVG(fill, i) {
+  const f = Math.max(0, Math.min(1, fill)); const top = 8 + 22 * (1 - f);
+  return `<svg class="bottle" viewBox="0 0 24 32" aria-hidden="true">
+    <defs><clipPath id="bc${i}"><rect x="5.5" y="8" width="13" height="22.5" rx="3.5"/></clipPath></defs>
+    <rect x="5.5" y="${top.toFixed(1)}" width="13" height="${(30.5 - top).toFixed(1)}" clip-path="url(#bc${i})" class="b-water"/>
+    <rect x="5.5" y="8" width="13" height="22.5" rx="3.5" class="b-body"/>
+    <path d="M9.5 8V5.5h5V8" class="b-body"/><rect x="9" y="2" width="6" height="3.5" rx="1" class="b-cap"/>
+  </svg>`;
+}
 function sleepAvg() {
   const vals = []; for (let i = 0; i < 7; i++) { const v = S.sleep?.[addDays(today(), -i)]; if (v != null) vals.push(v); }
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
 }
 function wsCardHTML() {
-  const td = today(); const w = S.water?.[td] || 0; const sl = S.sleep?.[td];
-  const avg = sleepAvg();
-  const drops = Array.from({ length: WATER_GOAL }, (_, i) => `<svg class="drop ${i < w ? 'on' : ''}" viewBox="0 0 24 24" aria-hidden="true">${DROP}</svg>`).join('');
+  const td = today(); const ml = S.water?.[td] || 0; const sl = S.sleep?.[td];
+  const avg = sleepAvg(); const goal = waterGoal(); const n = Math.round(goal / BOTTLE_ML);
+  const bottles = Array.from({ length: n }, (_, i) => bottleSVG((ml - i * BOTTLE_ML) / BOTTLE_ML, i)).join('');
   return `<div class="card ws" id="ws-card">
     <div class="ws-col">
       <div class="eyebrow">Water</div>
-      <div class="ws-v"><b class="num">${w}</b><span> / ${WATER_GOAL} glasses</span></div>
-      <div class="drops" aria-label="${w} of ${WATER_GOAL} glasses">${drops}</div>
-      <div class="ws-btns"><button class="btn sm" data-ws="water" data-d="-1" type="button" aria-label="One glass less" ${w ? '' : 'disabled'}>−</button><button class="btn sm primary" data-ws="water" data-d="1" type="button">+ Glass</button></div>
+      <div class="ws-v"><b class="num">${fmtL(ml)}</b><span> / ${fmtL(goal)}</span></div>
+      <div class="bottles" aria-label="${r1(ml / BOTTLE_ML)} of ${n} bottles">${bottles}</div>
+      <div class="ws-btns w3"><button class="btn sm" data-ws="water" data-d="-200" type="button" aria-label="Remove a quarter bottle" ${ml ? '' : 'disabled'}>−</button><button class="btn sm" data-ws="water" data-d="200" type="button">+ ¼</button><button class="btn sm primary" data-ws="water" data-d="800" type="button">+ Bottle</button></div>
     </div>
     <div class="ws-col">
       <div class="eyebrow">Sleep last night</div>
@@ -1200,8 +1213,11 @@ function wsCardHTML() {
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-ws]'); if (!b) return;
   const td = today(); const d = Number(b.dataset.d);
-  if (b.dataset.ws === 'water') { (S.water ||= {})[td] = Math.max(0, Math.min(20, (S.water[td] || 0) + d)); if (S.water[td] === WATER_GOAL && d > 0) toast('Water goal reached'); }
-  else { (S.sleep ||= {})[td] = Math.max(0, Math.min(14, (S.sleep[td] ?? 7 - d) + d)); }
+  if (b.dataset.ws === 'water') {
+    const before = S.water?.[td] || 0;
+    (S.water ||= {})[td] = Math.max(0, Math.min(8000, before + d)); S.waterUnit = 'ml';
+    if (before < waterGoal() && S.water[td] >= waterGoal()) toast('Water goal reached');
+  } else { (S.sleep ||= {})[td] = Math.max(0, Math.min(14, (S.sleep[td] ?? 7 - d) + d)); }
   save(); const c = $('#ws-card'); if (c) c.outerHTML = wsCardHTML();
 });
 
@@ -1584,6 +1600,7 @@ function viewPlan() {
       <label>Surplus${seg('surplus', [5, 10, 15], (o) => `${o}%${o === 10 ? ' (rec.)' : ''}`)}</label>
       <label>Protein per kg${seg('ppk', [1.6, 1.8, 2.0, 2.2], (o) => `${o.toFixed(1)} g`)}</label>
       <label>Fat per kg${seg('fpk', [0.7, 0.9, 1.1], (o) => `${o.toFixed(1)} g`)}</label>
+      <label>Daily water (800 ml bottles)<div class="seg" role="group">${[1600, 2400, 3200].map((v) => `<button type="button" class="${waterGoal() === v ? 'on' : ''}" data-action="wgoal" data-v="${v}">${v / 800} bottles · ${v / 1000} L</button>`).join('')}</div></label>
       ${!p.set ? `<button class="btn primary block" data-action="confirm-profile" type="button">Save my targets</button>` : `<div class="muted small">Changes save automatically.</div>`}
     </div>
 
@@ -1664,6 +1681,7 @@ document.addEventListener('click', (e) => {
     case 'add-set': { const sets = S.active.exercises[+el.dataset.ex].sets; const last = sets[sets.length - 1]; sets.push({ w: last?.w ?? '', r: '', done: false }); save(); viewSession(); break; }
     case 'rm-set': { const sets = S.active.exercises[+el.dataset.ex].sets; if (sets.length > 1) sets.pop(); save(); viewSession(); break; }
     case 'finish': finishWorkout(); break;
+    case 'wgoal': S.waterGoal = Number(el.dataset.v); save(); viewPlan(); break;
     case 'prog': progSeg = el.dataset.v; window.scrollTo(0, 0); viewWeight(); break;
     case 'pose': photoPose = el.dataset.v; viewPhotos(); break;
     case 'mode': S.trainMode = el.dataset.v; plan = null; save(); viewTrain(); break;
