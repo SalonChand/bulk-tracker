@@ -93,6 +93,7 @@ function setHeader(title, extra = '', eyebrow = '') {
 function syncTabbar() { document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab)); }
 function render(animate = true) {
   syncTabbar();
+  if (tab !== 'train') closeGuided();
   ({ home: viewHome, today: viewFood, train: viewTrain, weight: viewWeight, plan: viewPlan })[tab]();
   if (animate) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); }
 }
@@ -418,14 +419,14 @@ function nextDayIndex(days) {
 function startWorkout(dayId) {
   const day = getDay(dayId);
   S.active = {
-    dayId, dayName: day.name, date: today(), started: Date.now(),
+    dayId, dayName: day.name, date: today(), started: Date.now(), pos: { ex: 0, set: 0 }, phase: 'work',
     exercises: day.exercises.map((ex) => {
       const def = day.home ? homeDef(ex, S.homeChoice[ex.key] || ex.def) : ex;
       const sg = suggestion(def);
       return { name: def.name, varId: def.varId, unit: day.home ? ex.unit : 'kg', sets: Array.from({ length: ex.sets }, () => ({ w: sg.w, r: '', done: false })) };
     }),
   };
-  save(); viewTrain();
+  unlockAudio(); save(); viewTrain();
 }
 
 function guideSheet(varId) {
@@ -439,7 +440,8 @@ function guideSheet(varId) {
 }
 
 function viewTrain() {
-  if (S.active) return viewSession();
+  if (S.active) return renderGuided();
+  closeGuided();
   setHeader('Train');
   const home = S.trainMode === 'home';
   const days = home ? HOME_PROGRAM : PROGRAM;
@@ -543,6 +545,283 @@ function finishWorkout() {
   S.workouts.push({ id: uid(), date: a.date, dayId: a.dayId, dayName: a.dayName, exercises });
   S.active = null; save(); stopRest(); toast('Workout saved 💪'); viewTrain();
 }
+
+/* ======================================================================
+   GUIDED WORKOUT (full-screen follow-along)
+   ====================================================================== */
+const C88 = 2 * Math.PI * 88;
+let gTick = null, audioCtx = null, wakeLock = null;
+const fmtDur = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${pad(s % 60)}` : `${s}s`);
+
+function unlockAudio() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch { /* no audio */ }
+}
+function beep(freq = 880, dur = 0.12) {
+  try {
+    unlockAudio();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = freq; o.connect(g); g.connect(audioCtx.destination);
+    g.gain.setValueAtTime(0.25, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch { /* no audio */ }
+}
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch { /* not supported */ }
+}
+function releaseAwake() { try { wakeLock?.release(); } catch { /* ignore */ } wakeLock = null; }
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S.active && tab === 'train') { keepAwake(); if (!$('#guided').hidden) renderGuided(); }
+});
+
+function nextPos(a) {
+  const { ex, set } = a.pos;
+  if (set + 1 < a.exercises[ex].sets.length) return { ex, set: set + 1 };
+  for (let k = ex + 1; k < a.exercises.length; k++) if (a.exercises[k].sets.length) return { ex: k, set: 0 };
+  return null;
+}
+
+function initDraft() {
+  const a = S.active; const { ex, set } = a.pos; const def = activeDef(ex);
+  const sets = a.exercises[ex].sets; const prev = set > 0 ? sets[set - 1] : null;
+  const last = lastFor(def.name); const lastSet = last?.ex.sets[Math.min(set, last.ex.sets.length - 1)];
+  const w = prev && prev.w !== '' && prev.w != null ? prev.w : sets[set].w;
+  let r;
+  if (isSec(def)) r = 0;
+  else if (prev && num(prev.r) > 0) r = num(prev.r);
+  else if (lastSet) r = lastSet.r;
+  else r = def.lo;
+  a.draft = { w: w === '' || w == null ? '' : w, r };
+  a.holdStart = null;
+}
+
+function closeGuided() {
+  document.body.classList.remove('guided-on');
+  const el = $('#guided'); if (el) { el.hidden = true; el.innerHTML = ''; }
+  clearInterval(gTick); gTick = null; releaseAwake();
+}
+
+function renderGuided() {
+  const a = S.active; if (!a) return closeGuided();
+  if (!a.pos) { a.pos = { ex: 0, set: 0 }; a.phase = 'work'; }
+  if (a.phase === 'work' && !a.draft) initDraft();
+  document.body.classList.add('guided-on');
+  const el = $('#guided'); el.hidden = false;
+  clearInterval(gTick); gTick = null; keepAwake();
+  if (a.phase === 'rest') return renderRest(el);
+  if (a.phase === 'done') return renderSummary(el);
+  renderWork(el);
+}
+
+function gHeader(a) {
+  const n = a.exercises.length;
+  const dots = a.exercises.map((e, i) => `<i class="${e.sets.length && e.sets.every((s) => s.done) ? 'on' : i === a.pos.ex && a.phase !== 'done' ? 'cur' : ''}"></i>`).join('');
+  return `<div class="g-top">
+    <button class="g-x" data-g="menu" aria-label="Workout menu" type="button">✕</button>
+    <div class="g-title">${esc(a.dayName)}</div>
+    <button class="g-prog" data-g="list" type="button" aria-label="All exercises"><span class="g-dots">${dots}</span>${Math.min(a.pos.ex + 1, n)}/${n}</button>
+  </div>`;
+}
+
+function holdHTML(a, def) {
+  const t = a.holdStart ? Math.floor((Date.now() - a.holdStart) / 1000) : (num(a.draft.r) || 0);
+  const pct = Math.min(1, t / def.lo);
+  return `<div class="g-hold">
+      <svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88" class="trk"/><circle id="g-hold-ring" cx="100" cy="100" r="88" class="prg" stroke-dasharray="${C88.toFixed(1)}" style="stroke-dashoffset:${(C88 * (1 - pct)).toFixed(1)}"/></svg>
+      <div class="g-hold-t"><div class="g-big num" id="g-hold-t">${t}</div><div class="muted">seconds · goal ${def.lo}–${def.hi}</div></div>
+    </div>
+    <button class="btn block ${a.holdStart ? 'danger' : 'primary'} g-holdbtn" data-g="hold" type="button">${a.holdStart ? '■ Stop' : t ? '↺ Restart hold' : '▶ Start hold'}</button>`;
+}
+
+function renderWork(el) {
+  const a = S.active; const i = a.pos.ex, j = a.pos.set;
+  const def = activeDef(i); const bw = !!getDay(a.dayId).home; const sec = isSec(def);
+  const sets = a.exercises[i].sets; const sg = suggestion(def);
+  const imgs = bw ? HOME_EX[def.varId].images : null;
+  const nx = nextPos(a);
+  const nextTxt = nx ? (nx.ex === i ? `set ${nx.set + 1} of this` : activeDef(nx.ex).name) : 'finish 🎉';
+  const range = def.lo === def.hi ? `${def.lo}` : `${def.lo}–${def.hi}`;
+  const step = def.inc > 0 ? def.inc : 2.5;
+  el.innerHTML = `${gHeader(a)}
+    <div class="g-body">
+      ${imgs
+        ? `<button class="g-photo" data-action="guide" data-id="${def.varId}" type="button" aria-label="How to do ${esc(def.name)}"><img src="${imgs[0]}" alt="${esc(def.name)} start"><img class="b" src="${imgs[1]}" alt=""><span class="how">How to ›</span></button>`
+        : `<div class="g-photo gym"><svg viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/></svg></div>`}
+      <div class="g-name-row">
+        <div><div class="g-name">${esc(def.name)}</div><div class="muted">Set ${j + 1} of ${sets.length} · target ${range}${sec ? ' s' : ' reps'}</div></div>
+        ${bw && def.options.length > 1 ? `<label class="g-var"><span>Change${sg.next ? ' ⬆' : ''}</span><select data-gvar="${i}" aria-label="Change variation">${def.options.map((id) => `<option value="${id}" ${id === def.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' ⬆ level up' : ''}</option>`).join('')}</select></label>` : ''}
+      </div>
+      ${sec ? holdHTML(a, def) : `
+        ${!bw ? `<div class="g-weight"><button data-g="w" data-d="-${step}" type="button" aria-label="Less weight">−</button><div><b class="num" id="g-w">${a.draft.w === '' ? '—' : a.draft.w}</b> kg</div><button data-g="w" data-d="${step}" type="button" aria-label="More weight">+</button></div>` : ''}
+        <div class="g-counter">
+          <button data-g="r" data-d="-1" type="button" aria-label="One less rep">−</button>
+          <div class="g-big num" id="g-r">${a.draft.r}</div>
+          <button data-g="r" data-d="1" type="button" aria-label="One more rep">+</button>
+        </div>
+        <div class="g-unit muted">reps</div>`}
+      <div class="tip ${sg.up ? 'up' : ''}">${esc(sg.tip)}</div>
+      <button class="btn go block g-done" data-g="done" type="button">✓ Done set</button>
+      <div class="g-next"><span>Then rest ${fmtDur(def.rest)}</span><span>Next: ${esc(nextTxt)}</span></div>
+      <button class="g-skip" data-g="skip" type="button">Skip exercise ›</button>
+    </div>`;
+  if (sec && a.holdStart) startHoldTick(def);
+}
+
+function startHoldTick(def) {
+  let beepedLo = false, beepedHi = false;
+  const tick = () => {
+    const a = S.active; if (!a || !a.holdStart) return clearInterval(gTick);
+    const t = Math.floor((Date.now() - a.holdStart) / 1000);
+    const tt = $('#g-hold-t'), ring = $('#g-hold-ring'); if (!tt) return clearInterval(gTick);
+    tt.textContent = t; ring.style.strokeDashoffset = (C88 * (1 - Math.min(1, t / def.lo))).toFixed(1);
+    if (t >= def.lo && !beepedLo) { beepedLo = true; beep(988, 0.25); }
+    if (t >= def.hi && !beepedHi) { beepedHi = true; beep(1175, 0.4); try { navigator.vibrate?.(200); } catch { /* */ } }
+  };
+  clearInterval(gTick); tick(); gTick = setInterval(tick, 250);
+}
+
+function renderRest(el) {
+  const a = S.active; const nd = activeDef(a.pos.ex);
+  const img = getDay(a.dayId).home ? HOME_EX[nd.varId].images[0] : null;
+  el.innerHTML = `${gHeader(a)}
+    <div class="g-body g-rest">
+      <div class="eyebrow">Rest</div>
+      <div class="g-hold">
+        <svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88" class="trk"/><circle id="g-rest-ring" cx="100" cy="100" r="88" class="prg rest" stroke-dasharray="${C88.toFixed(1)}"/></svg>
+        <div class="g-hold-t"><div class="g-big num" id="g-rest-t">0:00</div><div class="muted">breathe · sip water</div></div>
+      </div>
+      <div class="row" style="justify-content:center;gap:12px">
+        <button class="btn sm" data-g="rest-add" type="button">+30s</button>
+        <button class="btn sm primary" data-g="rest-skip" type="button">Skip rest</button>
+      </div>
+      <div class="g-upnext card">
+        ${img ? `<img src="${img}" alt="">` : ''}
+        <div><div class="eyebrow">Next up</div><b>${esc(nd.name)}</b>
+        <div class="muted small">Set ${a.pos.set + 1} of ${a.exercises[a.pos.ex].sets.length} · ${nd.lo === nd.hi ? nd.lo : nd.lo + '–' + nd.hi}${isSec(nd) ? ' s' : ' reps'}</div></div>
+      </div>
+    </div>`;
+  let lastLeft = null;
+  const tick = () => {
+    const t = $('#g-rest-t'); if (!t || !S.active) return clearInterval(gTick);
+    const left = Math.max(0, Math.ceil((a.restEnd - Date.now()) / 1000));
+    t.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
+    $('#g-rest-ring').style.strokeDashoffset = (C88 * (1 - left / Math.max(1, a.restTotal))).toFixed(1);
+    if (left !== lastLeft && left > 0 && left <= 3) beep(660, 0.1);
+    lastLeft = left;
+    if (left === 0) {
+      clearInterval(gTick); gTick = null;
+      beep(988, 0.35); try { navigator.vibrate?.([200, 80, 200]); } catch { /* */ }
+      a.phase = 'work'; a.draft = null; save(); renderGuided();
+    }
+  };
+  tick(); gTick = setInterval(tick, 250);
+}
+
+function renderSummary(el) {
+  const a = S.active;
+  const done = a.exercises.flatMap((e) => e.sets.filter((s) => s.done).map((s) => ({ ...s, unit: e.unit })));
+  const reps = done.filter((s) => s.unit !== 'sec').reduce((n, s) => n + (num(s.r) || 0), 0);
+  const held = done.filter((s) => s.unit === 'sec').reduce((n, s) => n + (num(s.r) || 0), 0);
+  const mins = Math.max(1, Math.round(((a.ended || Date.now()) - a.started) / 60000));
+  el.innerHTML = `<div class="g-body g-sum">
+    <div class="g-check"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg></div>
+    <h1 class="large-title">Workout complete</h1>
+    <div class="muted">${esc(a.dayName)}${S.profile.name ? ` · nice work, ${esc(S.profile.name)} 💪` : ' · nice work 💪'}</div>
+    <div class="g-stats">
+      <div><b class="num">${mins}</b><span>minutes</span></div>
+      <div><b class="num">${done.length}</b><span>sets</span></div>
+      <div><b class="num">${reps}</b><span>reps</span></div>
+    </div>
+    ${held ? `<div class="muted">Plus ${held} seconds of holds</div>` : ''}
+    <button class="btn go block g-done" data-g="save" type="button">Save workout</button>
+  </div>`;
+}
+
+function gMenu() {
+  openSheet(`
+    <h3>${esc(S.active.dayName)}</h3>
+    <button class="btn block" id="gm-pause" type="button">Pause &amp; leave (resume later)</button>
+    <button class="btn block" id="gm-finish" type="button">Finish &amp; save now</button>
+    <button class="btn block danger" id="gm-discard" type="button">Discard workout</button>
+    <button class="btn block primary" data-close type="button">Keep going</button>`, (b) => {
+    $('#gm-pause', b).onclick = () => { closeSheet(); closeGuided(); go('home'); };
+    $('#gm-finish', b).onclick = () => { closeSheet(); finishWorkout(); };
+    $('#gm-discard', b).onclick = () => { closeSheet(); confirmSheet('Discard this workout?', 'Discard', () => { S.active = null; save(); closeGuided(); viewTrain(); }); };
+  });
+}
+
+function gList() {
+  const a = S.active;
+  openSheet(`
+    <h3>Exercises</h3>
+    <div class="list">${a.exercises.map((e, i) => {
+      const done = e.sets.filter((s) => s.done).length;
+      return `<button class="item btn ghost" style="text-align:left;border-radius:0" data-jump="${i}" type="button">
+        <span class="grow"><span class="name">${esc(e.name)}</span><br><span class="muted small">${done}/${e.sets.length} sets${i === a.pos.ex ? ' · current' : ''}</span></span>
+        <span class="chev">${done === e.sets.length ? '✓' : '›'}</span></button>`;
+    }).join('')}</div>`, (b) => {
+    b.querySelectorAll('[data-jump]').forEach((btn) => btn.onclick = () => {
+      const i = +btn.dataset.jump; const sets = a.exercises[i].sets;
+      const k = sets.findIndex((s) => !s.done);
+      a.pos = { ex: i, set: k < 0 ? Math.max(0, sets.length - 1) : k }; a.phase = 'work'; a.draft = null;
+      save(); closeSheet(); renderGuided();
+    });
+  });
+}
+
+function stopHold() {
+  const a = S.active; if (!a.holdStart) return;
+  a.draft.r = Math.floor((Date.now() - a.holdStart) / 1000); a.holdStart = null; save();
+}
+
+function gDone() {
+  const a = S.active; const i = a.pos.ex, j = a.pos.set; const def = activeDef(i);
+  if (isSec(def) && a.holdStart) stopHold();
+  const r = num(a.draft.r);
+  if (!(r > 0)) return toast(isSec(def) ? 'Start the hold first' : 'Add your reps');
+  const s = a.exercises[i].sets[j];
+  s.r = r; s.w = a.draft.w; s.done = true;
+  const nx = nextPos(a);
+  if (!nx) { a.phase = 'done'; a.ended = Date.now(); save(); beep(1046, 0.3); return renderGuided(); }
+  a.pos = nx; a.draft = null; a.phase = 'rest'; a.restTotal = def.rest; a.restEnd = Date.now() + def.rest * 1000;
+  save(); renderGuided();
+}
+
+function gSkip() {
+  const a = S.active; const ex = a.pos.ex;
+  for (let k = ex + 1; k < a.exercises.length; k++) if (a.exercises[k].sets.length) { a.pos = { ex: k, set: 0 }; a.phase = 'work'; a.draft = null; save(); return renderGuided(); }
+  if (a.exercises.some((e) => e.sets.some((s) => s.done))) { a.phase = 'done'; a.ended = Date.now(); save(); return renderGuided(); }
+  gMenu();
+}
+
+$('#guided').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-g]'); if (!b || !S.active) return;
+  const a = S.active; unlockAudio();
+  switch (b.dataset.g) {
+    case 'r': a.draft.r = Math.max(0, (num(a.draft.r) || 0) + Number(b.dataset.d)); $('#g-r').textContent = a.draft.r; save(); break;
+    case 'w': a.draft.w = Math.max(0, r1((num(a.draft.w) || 0) + Number(b.dataset.d))); $('#g-w').textContent = a.draft.w; save(); break;
+    case 'hold':
+      if (a.holdStart) { stopHold(); beep(740, 0.15); renderGuided(); }
+      else { a.holdStart = Date.now(); a.draft.r = 0; save(); beep(880, 0.15); renderGuided(); }
+      break;
+    case 'done': gDone(); break;
+    case 'skip': gSkip(); break;
+    case 'rest-add': a.restEnd += 30000; a.restTotal += 30; save(); break;
+    case 'rest-skip': a.restEnd = Date.now(); break;
+    case 'menu': gMenu(); break;
+    case 'list': gList(); break;
+    case 'save': finishWorkout(); break;
+  }
+});
+$('#guided').addEventListener('change', (e) => {
+  const sel = e.target.closest('select[data-gvar]'); if (!sel || !S.active) return;
+  const i = +sel.dataset.gvar; const def = activeDef(i); const ae = S.active.exercises[i];
+  ae.varId = sel.value; ae.name = HOME_EX[sel.value].name; S.homeChoice[def.key] = sel.value;
+  S.active.draft = null; save(); renderGuided();
+});
 
 /* Rest timer */
 let restEnd = 0; let restTick = null;
