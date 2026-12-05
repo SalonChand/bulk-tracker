@@ -1,5 +1,5 @@
 // BulkUp service worker — caches the app so it works offline at the gym.
-const CACHE = 'bulkup-v2';
+const CACHE = 'bulkup-v3';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './data.js', './home-exercises.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

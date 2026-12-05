@@ -5,7 +5,7 @@ import { HOME_EX } from './home-exercises.js';
 /* ---------------- State ---------------- */
 const KEY = 'bulkup.v1';
 const DEFAULT = {
-  profile: { set: false, weight: 65, height: 170, age: 21, sex: 'm', activity: 1.55, surplus: 10, ppk: 1.8, fpk: 0.9 },
+  profile: { set: false, name: '', weight: 65, height: 170, age: 21, sex: 'm', activity: 1.55, surplus: 10, ppk: 1.8, fpk: 0.9 },
   calAdjust: 0,          // kcal added/removed by weekly check-ins
   lastAdjust: null,      // date of last applied adjustment
   food: {},              // 'YYYY-MM-DD' -> [{uid, name, portion, qty, kcal, p, c, f}]
@@ -15,6 +15,7 @@ const DEFAULT = {
   active: null,          // in-progress workout
   trainMode: 'gym',      // 'gym' | 'home'
   homeChoice: {},        // home slot key -> chosen variation id
+  hideInstall: false,    // dismissed the iPhone install tip
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -65,11 +66,11 @@ function targets() {
 
 /* ---------------- Sheet (bottom modal) ---------------- */
 function openSheet(html, onMount) {
-  const sheet = $('#sheet'); const body = $('.sheet-body', sheet);
+  const sheet = $('#sheet'); const body = $('.sheet-content', sheet);
   body.innerHTML = html; sheet.hidden = false;
   onMount?.(body);
 }
-function closeSheet() { $('#sheet').hidden = true; $('.sheet-body').innerHTML = ''; }
+function closeSheet() { $('#sheet').hidden = true; $('.sheet-content').innerHTML = ''; }
 $('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
 
 function confirmSheet(message, okLabel, onOk, danger = true) {
@@ -82,17 +83,137 @@ function confirmSheet(message, okLabel, onOk, danger = true) {
 }
 
 /* ---------------- Router ---------------- */
-let tab = 'today';
+let tab = 'home';
 const view = $('#view');
-function setHeader(title, extra = '') { $('#title').textContent = title; $('#topbar-extra').innerHTML = extra; }
-function render() {
-  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  ({ today: viewFood, train: viewTrain, weight: viewWeight, plan: viewPlan })[tab]();
+function setHeader(title, extra = '', eyebrow = '') {
+  $('#large-title').textContent = title; $('#small-title').textContent = title;
+  $('#topbar-extra').innerHTML = extra;
+  const eb = $('#eyebrow'); eb.textContent = eyebrow; eb.hidden = !eyebrow;
 }
+function syncTabbar() { document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab)); }
+function render(animate = true) {
+  syncTabbar();
+  ({ home: viewHome, today: viewFood, train: viewTrain, weight: viewWeight, plan: viewPlan })[tab]();
+  if (animate) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); }
+}
+function go(t) { tab = t; window.scrollTo(0, 0); render(); }
 document.querySelector('.tabbar').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]'); if (!b) return;
-  tab = b.dataset.tab; window.scrollTo(0, 0); render();
+  if (b.dataset.tab === tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  go(b.dataset.tab);
 });
+// iOS-style: small title + frosted bar appear once the large title scrolls away
+const topbar = $('#topbar');
+addEventListener('scroll', () => topbar.classList.toggle('scrolled', scrollY > 36), { passive: true });
+
+/* ======================================================================
+   HOME (dashboard)
+   ====================================================================== */
+const QI = {
+  food: '<path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M7 7c0-1.5 1-1.5 1-3M12 7c0-1.5 1-1.5 1-3M17 7c0-1.5 1-1.5 1-3"/>',
+  weight: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8.5 10a4 4 0 0 1 7 0M12 10l1.5-2"/>',
+};
+const SHARE_ICON = '<svg class="share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg>';
+
+function ringsSVG(rings, label) {
+  const size = 150, sw = 15, gap = 3; let out = '';
+  rings.forEach((r, k) => {
+    const rad = size / 2 - sw / 2 - k * (sw + gap); const c = 2 * Math.PI * rad;
+    const pct = Math.max(0, Math.min(1, r.pct));
+    out += `<circle class="track" cx="75" cy="75" r="${rad}" stroke="${r.color}" stroke-width="${sw}"/>`;
+    if (pct > 0) out += `<circle class="prog" cx="75" cy="75" r="${rad}" stroke="${r.color}" stroke-width="${sw}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - pct)).toFixed(1)}"/>`;
+  });
+  return `<div class="rings"><svg viewBox="0 0 150 150" role="img" aria-label="${esc(label)}">${out}</svg></div>`;
+}
+
+function weekDays() {
+  const t = today(); const start = addDays(t, -parseD(t).getDay()); // week starts Sunday
+  const done = new Set(S.workouts.map((w) => w.date));
+  return Array.from({ length: 7 }, (_, i) => { const d = addDays(start, i); return { d, on: done.has(d), isToday: d === t, future: d > t }; });
+}
+
+function sparkSVG() {
+  const t = today(); const pts = [];
+  for (let i = 29; i >= 0; i--) { const d = addDays(t, -i); const v = windowAvg(d, 7, 1); if (v != null) pts.push({ i: 29 - i, v }); }
+  if (pts.length < 2) return '';
+  const min = Math.min(...pts.map((p) => p.v)) - 0.2, max = Math.max(...pts.map((p) => p.v)) + 0.2;
+  const x = (i) => 2 + (i / 29) * 116, y = (v) => 38 - ((v - min) / (max - min)) * 36;
+  const d = pts.map((p, k) => `${k ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const last = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 120 40" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${x(last.i)}" cy="${y(last.v)}" r="4" fill="var(--accent)" stroke="var(--surface-1)" stroke-width="2"/></svg>`;
+}
+
+function viewHome() {
+  const now = new Date(); const h = now.getHours();
+  const greet = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const name = S.profile.name ? `, ${S.profile.name}` : '';
+  setHeader(`${greet}${name}`, '', now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }));
+
+  const t = targets(); const tot = dayTotals(today());
+  const week = weekDays(); const sessions = week.filter((d) => d.on).length; const weekGoal = 4;
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  // next workout
+  const home = S.trainMode === 'home'; const days = home ? HOME_PROGRAM : PROGRAM;
+  const nd = days[nextDayIndex(days)];
+  const exNames = nd.exercises.map((e) => (home ? HOME_EX[S.homeChoice[e.key] || e.def].name : e.name));
+  const trainedToday = week.find((d) => d.isToday)?.on;
+
+  // weight
+  const w0 = windowAvg(today(), 7, 1), w1 = windowAvg(addDays(today(), -7), 7, 1);
+  const wd = w0 != null && w1 != null ? w0 - w1 : null;
+
+  view.innerHTML = `
+    ${!standalone && !S.hideInstall ? `<div class="card install stack">
+      <div class="row between"><h3>Install BulkUp on your iPhone</h3><button class="icon-btn" style="color:var(--text-secondary);font-size:18px" data-action="hide-install" aria-label="Dismiss" type="button">✕</button></div>
+      <div class="muted">${isIOS ? `In Safari, tap ${SHARE_ICON} <b style="color:#fff">Share</b>, then <b style="color:#fff">Add to Home Screen</b>. It opens full-screen like a normal app and works offline.` : 'Open this page in Safari on your iPhone, tap Share, then Add to Home Screen.'}</div>
+    </div>` : ''}
+
+    ${!S.profile.set ? `<div class="card stack"><h3>Set up your targets</h3><div class="muted">Enter your weight, height and age to get your calorie and protein goals.</div><button class="btn primary block" data-action="goto" data-tab="plan" type="button">Set up</button></div>` : ''}
+
+    <div class="card rings-card tap" data-action="goto" data-tab="today" role="button" aria-label="Open food log">
+      ${ringsSVG([
+        { pct: tot.kcal / t.kcal, color: 'var(--accent-2)' },
+        { pct: tot.p / t.protein, color: 'var(--accent)' },
+        { pct: sessions / weekGoal, color: 'var(--good)' },
+      ], `Calories ${Math.round(tot.kcal)} of ${t.kcal}, protein ${Math.round(tot.p)} of ${t.protein} grams, ${sessions} of ${weekGoal} workouts this week`)}
+      <div class="ring-legend">
+        <div><div class="k c-kcal">Calories</div><div class="v">${fmtN(tot.kcal)}<small> / ${fmtN(t.kcal)}</small></div></div>
+        <div><div class="k c-prot">Protein</div><div class="v">${fmtN(tot.p)}<small> / ${t.protein} g</small></div></div>
+        <div><div class="k c-work">Workouts</div><div class="v">${sessions}<small> / ${weekGoal} this week</small></div></div>
+      </div>
+    </div>
+
+    <div class="quick">
+      <button data-action="goto" data-tab="today" type="button"><span class="qi" style="background:var(--accent-2)"><svg viewBox="0 0 24 24">${QI.food}</svg></span><b>Log food</b><span class="muted small">${fmtN(Math.max(0, t.kcal - tot.kcal))} kcal left</span></button>
+      <button data-action="goto" data-tab="weight" type="button"><span class="qi" style="background:var(--accent)"><svg viewBox="0 0 24 24">${QI.weight}</svg></span><b>Log weight</b><span class="muted small">${S.weights[today()] != null ? `Today: ${S.weights[today()]} kg` : 'Not logged today'}</span></button>
+    </div>
+
+    <div class="section-label">${S.active ? 'In progress' : trainedToday ? 'Done today' : 'Up next'}</div>
+    <div class="card">
+      ${S.active ? `
+        <div class="row between"><h3>${esc(S.active.dayName)}</h3><span class="badge">Live</span></div>
+        <div class="muted small" style="margin:6px 0 14px">${S.active.exercises.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0)} of ${S.active.exercises.reduce((n, e) => n + e.sets.length, 0)} sets done</div>
+        <button class="btn go block" data-action="goto" data-tab="train" type="button">Resume workout</button>` : `
+        <div class="row between"><h3>${home ? '🏠' : '🏋️'} ${esc(nd.name)}</h3>${trainedToday ? '<span class="badge">✓ Trained today</span>' : `<span class="muted small">${nd.exercises.length} exercises</span>`}</div>
+        <ul class="next-list">${exNames.slice(0, 4).map((n) => `<li>${esc(n)}</li>`).join('')}${exNames.length > 4 ? `<li>+ ${exNames.length - 4} more</li>` : ''}</ul>
+        <button class="btn go block" data-action="start" data-day="${nd.id}" type="button">Start workout</button>`}
+    </div>
+
+    <div class="card">
+      <div class="week">${week.map((d) => `<div class="d ${d.isToday ? 'today' : ''}">${'SMTWTFS'[parseD(d.d).getDay()]}<span class="dot ${d.on ? 'on' : ''}">${d.on ? '✓' : ''}</span></div>`).join('')}</div>
+    </div>
+
+    <div class="section-label">Weight</div>
+    <div class="card tap row between" data-action="goto" data-tab="weight" role="button" aria-label="Open weight">
+      <div>
+        <div class="big-kcal" style="font-size:30px">${w0 != null ? `${r1(w0)}<span class="muted" style="font-size:17px;font-weight:500"> kg</span>` : '—'}</div>
+        <div class="muted small">${wd != null ? `${wd >= 0 ? '+' : '−'}${Math.abs(wd).toFixed(2)} kg vs last week · 7-day avg` : w0 != null ? '7-day average' : 'Log a weigh-in to start'}</div>
+      </div>
+      <div class="row">${sparkSVG()}<span class="chev">›</span></div>
+    </div>`;
+}
 
 /* ======================================================================
    FOOD
@@ -109,10 +230,10 @@ function dayTotals(date) {
   }), { kcal: 0, p: 0, c: 0, f: 0 });
 }
 
-function macroBar(label, val, target, unit = 'g') {
+function macroBar(label, val, target, unit = 'g', cls = '') {
   const pct = target > 0 ? Math.min(100, (val / target) * 100) : 0;
   const over = target > 0 && val > target * 1.1;
-  return `<div class="macro">
+  return `<div class="macro ${cls}">
     <div class="lbl"><span>${label}</span><b>${fmtN(val)} / ${fmtN(target)} ${unit}</b></div>
     <div class="bar" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><div class="fill ${over ? 'over' : ''}" style="width:${pct}%"></div></div>
   </div>`;
@@ -155,7 +276,7 @@ function viewFood() {
         <div><div class="big-kcal">${fmtN(tot.kcal)}</div><div class="muted">of ${fmtN(t.kcal)} kcal</div></div>
         <div style="text-align:right"><div class="num" style="font-size:1.2rem;font-weight:600;color:${remaining >= 0 ? 'var(--text-primary)' : 'var(--warn)'}">${remaining >= 0 ? fmtN(remaining) + ' left' : fmtN(-remaining) + ' over'}</div><div class="muted small">kcal</div></div>
       </div>
-      ${macroBar('Calories', tot.kcal, t.kcal, 'kcal')}
+      ${macroBar('Calories', tot.kcal, t.kcal, 'kcal', 'kcal')}
       ${macroBar('Protein', tot.p, t.protein)}
       ${macroBar('Carbs', tot.c, t.carbs)}
       ${macroBar('Fat', tot.f, t.fat)}
@@ -564,7 +685,7 @@ function viewWeight() {
    TARGETS / PLAN
    ====================================================================== */
 function viewPlan() {
-  setHeader('Targets');
+  setHeader('Profile');
   const p = S.profile; const t = targets();
   const latest = Object.keys(S.weights).sort().pop();
   const avgNow = windowAvg(today(), 7, 1);
@@ -585,6 +706,7 @@ function viewPlan() {
 
     <div class="card stack">
       <h2 style="margin:0">About you</h2>
+      <label>Your name<input id="p-name" type="text" autocomplete="given-name" placeholder="For the greeting on Home" value="${esc(p.name)}"></label>
       <div class="grid2">
         <label>Weight (kg)<input type="number" inputmode="decimal" step="0.1" data-field="weight" value="${p.weight}"></label>
         <label>Height (cm)<input type="number" inputmode="decimal" data-field="height" value="${p.height}"></label>
@@ -620,6 +742,7 @@ function viewPlan() {
     });
   });
   $('#import-file').addEventListener('change', importData);
+  $('#p-name').addEventListener('change', (e) => { S.profile.name = e.target.value.trim().slice(0, 30); save(); toast('Saved'); });
 }
 
 function exportData() {
@@ -651,7 +774,8 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]'); if (!el) return;
   const a = el.dataset.action;
   switch (a) {
-    case 'goto': tab = el.dataset.tab; render(); break;
+    case 'goto': go(el.dataset.tab); break;
+    case 'hide-install': S.hideInstall = true; save(); viewHome(); break;
     // food
     case 'day': { const n = Number(el.dataset.n); const nd = addDays(foodDate, n); if (nd <= today()) { foodDate = nd; viewFood(); } break; }
     case 'group': foodGroup = el.dataset.g; viewFood(); break;
@@ -660,7 +784,7 @@ document.addEventListener('click', (e) => {
     case 'del-custom': confirmSheet('Delete this custom food?', 'Delete', () => { S.customFoods = S.customFoods.filter((f) => f.id !== el.dataset.id); save(); viewFood(); }); break;
     case 'del-log': S.food[foodDate] = (S.food[foodDate] || []).filter((it) => it.uid !== el.dataset.uid); if (!S.food[foodDate].length) delete S.food[foodDate]; save(); viewFood(); break;
     // train
-    case 'start': startWorkout(el.dataset.day); window.scrollTo(0, 0); break;
+    case 'start': tab = 'train'; syncTabbar(); startWorkout(el.dataset.day); window.scrollTo(0, 0); break;
     case 'set-done': {
       const i = +el.dataset.ex, j = +el.dataset.set; const s = S.active.exercises[i].sets[j];
       s.done = !s.done;
@@ -716,7 +840,7 @@ view.addEventListener('input', (e) => {
 
 /* ---------------- Boot ---------------- */
 if (!S.profile.set) tab = 'plan';
-render();
+render(false);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

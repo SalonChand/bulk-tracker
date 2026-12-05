@@ -4,6 +4,8 @@ An installable, offline-first PWA built from the *Lean Bulk Guide*. Vanilla JS w
 
 ## Features
 
+- **Home dashboard:** calorie, protein and weekly-workout rings, the next workout with a Start button, a weekly streak and a weight sparkline.
+- **iPhone app feel:** installs to the Home Screen with a splash screen for each iPhone size, large titles, a frosted tab bar and no zoom or bounce.
 - **Targets:** calories and macros from Mifflin–St Jeor × activity, a 5/10/15% surplus, and 1.6–2.2 g/kg protein.
 - **Food log:** 30 Nepali-friendly foods (dal bhat, momo, bhatmas, chiura…), portion stepper and custom foods.
 - **Train (Gym):** the 4-day upper/lower program with set logging, double-progression tips ("add 2.5 kg"), a rest timer and history.
@@ -57,7 +59,7 @@ Open `https://salonchand.github.io/bulk-tracker/`:
 | `data.js` | Food database, the gym program and the home program (edit here to change exercises or foods) |
 | `home-exercises.js`, `img/` | Home exercise photos and instructions |
 | `sw.js` | Offline cache; bump `CACHE` when you change files |
-| `manifest.webmanifest`, `icons/` | Install metadata and icons |
+| `manifest.webmanifest`, `icons/`, `splash/` | Install metadata, icons and iPhone splash screens |
 
 Food values are approximate. This is not medical advice.
 
