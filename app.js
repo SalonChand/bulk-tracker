@@ -187,6 +187,9 @@ function progressStats() {
     if (m.protein) { xp += 30; proteinDays++; }
     if (missionCount(m) === 3) { xp += 50; perfectDays++; }
   }
+  const chDays = CHALLENGES.reduce((n, c) => n + (S.challenges?.[c.id] ? chDoneDays(c, S.challenges[c.id]) : 0), 0);
+  const chBest = Math.max(0, ...CHALLENGES.map((c) => (S.challenges?.[c.id] ? chDoneDays(c, S.challenges[c.id]) : 0)));
+  xp += chDays * 40;
   let level = 1; while (xp >= xpForLevel(level + 1)) level++;
   const pushReps = sets.filter((s) => /push-up/i.test(s.name)).reduce((n, s) => n + (s.r || 0), 0);
   const bestPlank = Math.max(0, ...sets.filter((s) => /plank/i.test(s.name) && s.unit === 'sec').map((s) => s.r || 0));
@@ -206,6 +209,7 @@ function progressStats() {
     { id: 'gain1', icon: I.trend, name: '+1 kg gained', have: Math.max(0, r1(gained)), need: 1 },
     { id: 'perfect', icon: I.star, name: 'Perfect day', have: perfectDays, need: 1 },
     { id: 'push500', icon: I.num('500'), name: '500 push-ups', have: pushReps, need: 500 },
+    { id: 'chal', icon: I.num('30'), name: '30-day finisher', have: chBest, need: 24 },
   ].map((b) => ({ ...b, earned: b.have >= b.need }));
   return { xp, level, badges, streak: st };
 }
@@ -256,7 +260,7 @@ function sparkSVG() {
 
 function animateHome() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    view.querySelectorAll('.rings .prog[data-off]').forEach((c) => { c.style.strokeDashoffset = c.dataset.off; });
+    view.querySelectorAll('.rings .prog[data-off], .score-ring .prg[data-off]').forEach((c) => { c.style.strokeDashoffset = c.dataset.off; });
     view.querySelectorAll('.xp-fill[data-w]').forEach((e) => { e.style.width = e.dataset.w; });
     view.querySelectorAll('.m-bar i[data-w]').forEach((e) => { e.style.width = e.dataset.w; });
   }));
@@ -334,6 +338,8 @@ function viewHome() {
       </div>
     </div>
 
+    ${scoreCardHTML()}
+
     <div class="card missions">
       <div class="row between" style="margin-bottom:6px">
         <div class="streak ${ps.streak.current ? 'lit' : ''}"><span class="flame">${ICON(I.flame)}</span><b class="num">${ps.streak.current}</b><span>day streak</span></div>
@@ -347,6 +353,8 @@ function viewHome() {
     </div>
 
     ${wsCardHTML()}
+
+    ${challengeTodayHTML()}
 
     <div class="card rings-card tap" data-action="goto" data-tab="today" role="button" aria-label="Open food log">
       ${ringsSVG([
@@ -793,6 +801,9 @@ function viewTrain() {
       <button type="button" class="${!home ? 'on' : ''}" data-action="mode" data-v="gym">Gym</button>
       <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">Home (no equipment)</button>
     </div>
+    <div class="section-label">30-day challenges</div>
+    ${challengeCardsHTML()}
+    <div class="section-label">${home ? 'Weekly plan' : 'Gym program'}</div>
     ${home ? `
       <div class="wk-list">
         ${[...WEEK.slice(todayDow), ...WEEK.slice(0, todayDow)].map((d) => {
@@ -1162,6 +1173,185 @@ function updateRest() {
 function stopRest() { clearInterval(restTick); restTick = null; $('#rest-timer').hidden = true; }
 $('#rest-stop').onclick = stopRest;
 $('#rest-add').onclick = () => { if (restTick) restEnd += 30000; else startRest(30); };
+
+/* ======================================================================
+   30-DAY CHALLENGES + DAILY BULK SCORE
+   ====================================================================== */
+const CHALLENGES = [
+  { id: 'pushup', name: '30-day push-up challenge', short: 'Push-ups', unit: 'reps', from: 20, to: 100, ex: 'Pushups', tip: 'Total for the day, split into as many sets as you need. Too hard? Do some on your knees or with hands on the bed.' },
+  { id: 'plank', name: '30-day plank challenge', short: 'Plank', unit: 'sec', from: 20, to: 150, ex: 'Plank', tip: 'One hold if you can, or two shorter holds that add up. Squeeze your glutes and keep your hips level.' },
+  { id: 'squat', name: '30-day squat challenge', short: 'Squats', unit: 'reps', from: 30, to: 150, ex: 'Bodyweight_Squat', tip: 'Total for the day in any number of sets. Hips back, chest up, knees over toes.' },
+  { id: 'situp', name: '30-day sit-up challenge', short: 'Sit-ups', unit: 'reps', from: 20, to: 100, ex: 'Sit-Up', tip: 'Total for the day. Hook your feet under the sofa if you need to.' },
+];
+const REST_DAYS = [7, 14, 21, 28];
+const chDef = (id) => CHALLENGES.find((c) => c.id === id);
+function chTarget(c, day) {
+  if (REST_DAYS.includes(day)) return 0;
+  const step = c.unit === 'sec' ? 5 : 1;
+  return Math.round((c.from + ((c.to - c.from) * (day - 1)) / 29) / step) * step;
+}
+const chDayNo = (st) => daysBetween(st.start, today()) + 1;
+const chDoneDays = (c, st) => Object.entries(st.log || {}).filter(([d, v]) => v >= chTarget(c, +d) && chTarget(c, +d) > 0).length;
+const chActive = () => CHALLENGES.filter((c) => S.challenges?.[c.id] && !S.challenges[c.id].ended);
+const fmtU = (v, unit) => (unit === 'sec' ? (v >= 60 ? `${Math.floor(v / 60)}:${pad(v % 60)} min` : `${v} s`) : `${v} reps`);
+
+function chCalendar(c, st) {
+  const now = chDayNo(st);
+  return `<div class="ch-cal">${Array.from({ length: 30 }, (_, i) => {
+    const d = i + 1; const t = chTarget(c, d); const v = st.log?.[d] || 0;
+    const cls = t === 0 ? 'rest' : v >= t ? 'done' : d < now ? (v ? 'part' : 'miss') : d === now ? 'today' : 'future';
+    return `<span class="${cls}" title="Day ${d}: ${t ? fmtU(t, c.unit) : 'rest'}">${t === 0 ? 'R' : d}</span>`;
+  }).join('')}</div>`;
+}
+
+function challengeCardsHTML() {
+  return `<div class="ch-grid">${CHALLENGES.map((c) => {
+    const st = S.challenges?.[c.id]; const v = HOME_EX[c.ex];
+    if (!st || st.ended) return `<button class="ch-card" data-ch="${c.id}" type="button">
+      <img src="${v.images[1]}" alt="" loading="lazy"><span class="ch-shade"></span>
+      <span class="ch-txt"><b>${c.short}</b><small>${fmtU(c.from, c.unit)} → ${fmtU(c.to, c.unit)}</small><em>Start</em></span></button>`;
+    const day = Math.min(chDayNo(st), 30); const t = chTarget(c, day); const v2 = st.log?.[day] || 0;
+    const pct = Math.round((chDoneDays(c, st) / 26) * 100);
+    return `<button class="ch-card on" data-ch="${c.id}" type="button">
+      <img src="${v.images[1]}" alt="" loading="lazy"><span class="ch-shade"></span>
+      <span class="ch-txt"><b>${c.short}</b><small>Day ${day}/30 · ${t ? fmtU(t, c.unit) : 'rest day'}</small>
+      <span class="ch-bar"><i style="width:${pct}%"></i></span><em class="${t && v2 >= t ? 'ok' : ''}">${t === 0 ? 'Rest' : v2 >= t ? '✓ Done today' : 'Log today'}</em></span></button>`;
+  }).join('')}</div>`;
+}
+
+let chTimer = null;
+function challengeSheet(id) {
+  const c = chDef(id); const v = HOME_EX[c.ex]; const st = S.challenges?.[id];
+  clearInterval(chTimer); chTimer = null;
+  if (!st || st.ended) {
+    const finished = st?.ended ? `<div class="tip up">Last time: ${chDoneDays(c, st)} of 26 training days done.</div>` : '';
+    openSheet(`
+      <div class="row between"><h3>${esc(c.name)}</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
+      <div class="ex-imgs big">${v.images.map((src) => `<figure><img src="${src}" alt="${esc(v.name)}"></figure>`).join('')}</div>
+      <div class="ch-plan"><div><b>${fmtU(c.from, c.unit)}</b><span>day 1</span></div><div class="arrow">→</div><div><b>${fmtU(chTarget(c, 15), c.unit)}</b><span>day 15</span></div><div class="arrow">→</div><div><b>${fmtU(c.to, c.unit)}</b><span>day 30</span></div></div>
+      <p class="muted" style="margin:0">${esc(c.tip)} Rest on days 7, 14, 21 and 28. Missed a day? Just carry on, the challenge follows the calendar.</p>
+      ${finished}
+      <button class="btn go block" id="ch-start" type="button">Start today</button>`, (b) => {
+      $('#ch-start', b).onclick = () => { (S.challenges ||= {})[id] = { start: today(), log: {} }; save(); toast(`${c.short} challenge started`); challengeSheet(id); refreshAfterChallenge(); };
+    });
+    return;
+  }
+  const dayNo = chDayNo(st);
+  if (dayNo > 30) {
+    st.ended = today(); save();
+    openSheet(`<h3>${esc(c.name)} finished</h3><p class="muted">${chDoneDays(c, st)} of 26 training days completed.</p>${chCalendar(c, st)}<button class="btn primary block" data-close type="button">Close</button>`);
+    refreshAfterChallenge(); return;
+  }
+  const t = chTarget(c, dayNo); const logged = st.log?.[dayNo] || 0;
+  let val = logged || t;
+  openSheet(`
+    <div class="row between"><h3>${esc(c.short)} · Day ${dayNo} of 30</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
+    ${t === 0 ? `<div class="ch-today rest"><b>Rest day</b><span>Muscles grow while you recover. Back tomorrow with ${fmtU(chTarget(c, dayNo + 1), c.unit)}.</span></div>` : `
+      <div class="ch-today ${logged >= t ? 'done' : ''}"><span class="eyebrow">Today's target</span><b class="num">${fmtU(t, c.unit)}</b>${logged ? `<span>Logged: ${fmtU(logged, c.unit)}${logged >= t ? ' · done' : ''}</span>` : ''}</div>
+      ${c.unit === 'sec' ? `
+        <div class="ch-timer"><b class="num" id="ch-t">0</b><span>seconds</span></div>
+        <button class="btn primary block" id="ch-hold" type="button">Start hold</button>` : ''}
+      <div class="ch-step">
+        <button data-chd="-5" type="button">−5</button><button data-chd="-1" type="button">−1</button>
+        <b class="num" id="ch-val">${val}</b>
+        <button data-chd="1" type="button">+1</button><button data-chd="5" type="button">+5</button>
+      </div>
+      <button class="btn go block" id="ch-save" type="button">Save ${c.unit === 'sec' ? 'seconds' : 'reps'}</button>`}
+    ${chCalendar(c, st)}
+    <div class="ch-legend"><span><i class="done"></i>Done</span><span><i class="part"></i>Partly</span><span><i class="miss"></i>Missed</span><span><i class="rest"></i>Rest</span></div>
+    <p class="muted small" style="margin:0">${esc(c.tip)}</p>
+    <button class="g-skip" id="ch-quit" type="button">Stop this challenge</button>`, (b) => {
+    const show = () => { const e = $('#ch-val', b); if (e) e.textContent = val; };
+    b.querySelectorAll('[data-chd]').forEach((x) => x.onclick = () => { val = Math.max(0, val + Number(x.dataset.chd)); show(); });
+    const hold = $('#ch-hold', b);
+    if (hold) {
+      let t0 = null;
+      hold.onclick = () => {
+        unlockAudio();
+        if (!t0) { t0 = Date.now(); hold.textContent = 'Stop'; hold.classList.replace('primary', 'danger'); beep(880, 0.15);
+          let beeped = false;
+          chTimer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); const el = $('#ch-t', b); if (!el) return clearInterval(chTimer); el.textContent = s; if (s >= t && !beeped) { beeped = true; beep(988, 0.3); } }, 250);
+        } else { clearInterval(chTimer); val = Math.floor((Date.now() - t0) / 1000); t0 = null; show(); hold.textContent = 'Start hold'; hold.classList.replace('danger', 'primary'); beep(740, 0.15); }
+      };
+    }
+    const sv = $('#ch-save', b);
+    if (sv) sv.onclick = () => {
+      st.log ||= {}; st.log[dayNo] = val; save(); clearInterval(chTimer);
+      if (val >= t) { toast(dayNo === 30 ? `${c.short} challenge complete!` : `Day ${dayNo} done`); if (dayNo === 30) { st.ended = today(); save(); confetti(); } }
+      else toast(`Saved ${fmtU(val, c.unit)}. ${fmtU(t - val, c.unit)} to go`);
+      closeSheet(); refreshAfterChallenge();
+    };
+    $('#ch-quit', b).onclick = () => { closeSheet(); confirmSheet(`Stop the ${c.short.toLowerCase()} challenge?`, 'Stop', () => { st.ended = today(); save(); refreshAfterChallenge(); }); };
+  });
+}
+function refreshAfterChallenge() { if (tab === 'home') viewHome(); else if (tab === 'train' && !S.active && !plan) viewTrain(); }
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-ch]'); if (b) challengeSheet(b.dataset.ch); });
+
+function challengeTodayHTML() {
+  const act = chActive(); if (!act.length) return '';
+  return `<div class="section-label">Challenges</div><div class="card ch-home">${act.map((c) => {
+    const st = S.challenges[c.id]; const day = Math.min(chDayNo(st), 30); const t = chTarget(c, day); const v = st.log?.[day] || 0;
+    return `<button class="m-row ${t === 0 || v >= t ? 'ok' : ''}" data-ch="${c.id}" type="button">
+      <span class="m-check">${t === 0 || v >= t ? '✓' : ''}</span>
+      <span class="m-label">${c.short} · day ${day}</span>
+      <span class="m-right">${t === 0 ? 'Rest day' : v >= t ? fmtU(v, c.unit) : `${fmtU(t, c.unit)} ›`}</span></button>`;
+  }).join('')}</div>`;
+}
+
+/* ---------- Daily bulk score ---------- */
+function challengeDoneOn(date) {
+  return CHALLENGES.some((c) => { const st = S.challenges?.[c.id]; if (!st) return false; const d = daysBetween(st.start, date) + 1; return d >= 1 && d <= 30 && chTarget(c, d) > 0 && (st.log?.[d] || 0) >= chTarget(c, d); });
+}
+function dayScore(date) {
+  const t = targets(); const tot = dayTotals(date);
+  const ratio = t.kcal ? tot.kcal / t.kcal : 0;
+  const cal = ratio >= 0.9 && ratio <= 1.15 ? 25 : ratio < 0.9 ? 25 * Math.max(0, (ratio - 0.5) / 0.4) : 25 * Math.max(0, 1 - (ratio - 1.15) / 0.35);
+  const pro = 25 * Math.min(1, tot.p / t.protein);
+  const trained = S.workouts.some((w) => w.date === date) || challengeDoneOn(date);
+  const tr = trained ? 20 : 0;
+  const h = S.sleep?.[date];
+  const sl = h == null ? 0 : h >= 7 && h <= 9.5 ? 15 : h < 7 ? 15 * Math.max(0, (h - 5) / 2) : 12;
+  const ml = S.water?.[date] || 0; const wa = 15 * Math.min(1, ml / waterGoal());
+  const parts = [
+    { k: 'cal', label: 'Calories', pts: cal, max: 25, tip: ratio < 0.9 ? `Eat about ${fmtN(t.kcal * 0.9 - tot.kcal)} more kcal` : ratio > 1.15 ? 'A bit over today, fine once in a while' : 'On target' },
+    { k: 'pro', label: 'Protein', pts: pro, max: 25, tip: tot.p < t.protein ? `${fmtN(t.protein - tot.p)} g to go (3 eggs ≈ 19 g)` : 'Target hit' },
+    { k: 'train', label: 'Training', pts: tr, max: 20, tip: trained ? 'Trained today' : "Do today's workout or a challenge" },
+    { k: 'sleep', label: 'Sleep', pts: sl, max: 15, tip: h == null ? "Log last night's sleep" : h < 7 ? 'Under 7 hours, aim for an early night' : 'Good sleep' },
+    { k: 'water', label: 'Water', pts: wa, max: 15, tip: ml < waterGoal() ? `${r1((waterGoal() - ml) / 800)} more bottle${waterGoal() - ml > 800 ? 's' : ''}` : 'Goal reached' },
+  ];
+  return { total: Math.round(parts.reduce((n, p) => n + p.pts, 0)), parts };
+}
+const scoreLabel = (s) => (s >= 90 ? 'Perfect bulk day' : s >= 75 ? 'Great day' : s >= 50 ? 'Solid, keep going' : s >= 25 ? 'Warming up' : 'Just getting started');
+const scoreColor = (s) => (s >= 75 ? 'var(--good)' : s >= 50 ? 'var(--accent)' : 'var(--warn)');
+
+function scoreCardHTML() {
+  const td = today(); const sc = dayScore(td);
+  const gain = sc.parts.map((p) => ({ ...p, left: p.max - p.pts })).sort((a, b) => b.left - a.left)[0];
+  const c = 2 * Math.PI * 34; const off = c * (1 - sc.total / 100);
+  const week = Array.from({ length: 7 }, (_, i) => { const d = addDays(td, i - 6); return { d, s: d < bulkStart() ? null : dayScore(d).total }; });
+  return `<div class="card score tap" data-action="score" role="button" aria-label="Bulk score ${sc.total} of 100">
+    <div class="score-ring">
+      <svg viewBox="0 0 80 80"><circle cx="40" cy="40" r="34" class="trk"/><circle cx="40" cy="40" r="34" class="prg" stroke="${scoreColor(sc.total)}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${c.toFixed(1)}" data-off="${off.toFixed(1)}"/></svg>
+      <b class="num" data-count="${sc.total}">0</b>
+    </div>
+    <div class="score-main">
+      <div class="eyebrow">Bulk score today</div>
+      <div class="score-label">${scoreLabel(sc.total)}</div>
+      <div class="muted small">${gain.left >= 1 ? `Next: ${esc(gain.label.toLowerCase())} (+${Math.round(gain.left)})` : 'Maxed out today'}</div>
+    </div>
+    <div class="score-week" aria-label="Last 7 days">${week.map((w) => `<span><i style="height:${w.s == null ? 0 : Math.max(4, w.s)}%;background:${w.s == null ? 'transparent' : scoreColor(w.s)}"></i><em>${'SMTWTFS'[parseD(w.d).getDay()]}</em></span>`).join('')}</div>
+  </div>`;
+}
+function scoreSheet() {
+  const sc = dayScore(today());
+  openSheet(`
+    <div class="row between"><h3>Bulk score: ${sc.total}/100</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
+    <div class="muted" style="margin-top:-6px">${scoreLabel(sc.total)}. It updates as you log food, water, sleep and training.</div>
+    <div class="sc-parts">${sc.parts.map((p) => `
+      <div class="sc-row"><div class="row between"><b>${p.label}</b><span class="num">${Math.round(p.pts)} / ${p.max}</span></div>
+      <div class="sc-bar"><i style="width:${(p.pts / p.max) * 100}%;background:${p.pts >= p.max * 0.95 ? 'var(--good)' : 'var(--accent)'}"></i></div>
+      <div class="muted small">${esc(p.tip)}</div></div>`).join('')}</div>`);
+}
 
 /* ======================================================================
    PROGRESS: photos + stats (Weight lives in viewWeight below)
@@ -1682,6 +1872,7 @@ document.addEventListener('click', (e) => {
     case 'rm-set': { const sets = S.active.exercises[+el.dataset.ex].sets; if (sets.length > 1) sets.pop(); save(); viewSession(); break; }
     case 'finish': finishWorkout(); break;
     case 'wgoal': S.waterGoal = Number(el.dataset.v); save(); viewPlan(); break;
+    case 'score': scoreSheet(); break;
     case 'prog': progSeg = el.dataset.v; window.scrollTo(0, 0); viewWeight(); break;
     case 'pose': photoPose = el.dataset.v; viewPhotos(); break;
     case 'mode': S.trainMode = el.dataset.v; plan = null; save(); viewTrain(); break;
