@@ -475,7 +475,17 @@ function viewFood() {
       <input id="food-search" type="search" placeholder="Search: dal, egg, momo…" value="${esc(foodQuery)}" aria-label="Search foods">
       <div class="chips">${groups.map((g) => `<button class="chip ${g === foodGroup ? 'on' : ''}" data-action="group" data-g="${g}" type="button">${g}</button>`).join('')}</div>
       <div class="list" id="food-list">${foodListHTML()}</div>
-      <p class="muted small" style="margin:0">Food values are approximate. Home portions vary, so adjust the amount if your bowl is bigger or smaller.</p>
+      <details class="hand-guide">
+        <summary class="row between"><b>No food scale? Use your hand</b><span class="chev">›</span></summary>
+        <div class="hand-list">
+          <div><span class="hg-k">Palm</span><span>1 serving of meat, fish, paneer or eggs (2–3). About 25 g protein.</span></div>
+          <div><span class="hg-k">Fist</span><span>1 cup of rice, chiura, dal or tarkari. A normal plate of bhat is about 2 fists.</span></div>
+          <div><span class="hg-k">Cupped hand</span><span>1 handful of bhatmas, peanuts or chana.</span></div>
+          <div><span class="hg-k">Thumb</span><span>1 spoon of ghee, oil or peanut butter.</span></div>
+        </div>
+        <p class="muted small" style="margin:8px 0 0">Bigger serving than shown? Use the + button for 1.5× or 2×. Close is good enough. The weekly weigh-in corrects any guesswork.</p>
+      </details>
+      <p class="muted small" style="margin:0">Food values are approximate. No weighing needed: pick the portion that looks closest.</p>
     </div>`;
 
   $('#food-search').addEventListener('input', (e) => { foodQuery = e.target.value; $('#food-list').innerHTML = foodListHTML(); });

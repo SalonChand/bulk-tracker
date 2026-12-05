@@ -487,3 +487,11 @@ body.on-home .glow { opacity: 1; }
 .streak .flame .ico { width: 26px; height: 26px; color: var(--surface-3); }
 .streak.lit .flame .ico { color: #ff7a2e; fill: rgba(255,122,46,.25); }
 .streak b { margin-left: 4px; }
+
+/* ---------- Hand portion guide ---------- */
+.hand-guide { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; }
+.hand-guide summary { list-style: none; font-size: 15px; }
+.hand-guide[open] .chev { transform: rotate(90deg); }
+.hand-list { display: grid; gap: 10px; margin-top: 12px; }
+.hand-list div { display: grid; grid-template-columns: 96px 1fr; gap: 10px; font-size: 14px; line-height: 1.35; color: var(--text-secondary); }
+.hg-k { color: #fff; font-weight: 700; }
