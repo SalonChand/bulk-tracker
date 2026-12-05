@@ -294,3 +294,13 @@ details summary::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .welcome *, .welcome { animation-duration: .01s !important; animation-delay: 0s !important; transition-duration: .2s !important; }
 }
+
+/* ---------- Never scroll sideways ---------- */
+html, body { overflow-x: hidden; }
+@supports (overflow-x: clip) { html, body { overflow-x: clip; } }
+main { grid-template-columns: minmax(0, 1fr); }
+main > *, .grid2 > *, .stack > *, .sheet-content > *, label, .row > * { min-width: 0; }
+input, select { max-width: 100%; min-width: 0; }
+select { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.seg { min-width: 0; }
+.seg button { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

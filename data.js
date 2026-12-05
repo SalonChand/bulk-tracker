@@ -117,7 +117,7 @@ export const HOME_PROGRAM = [
 ];
 
 export const ACTIVITY = [
-  { v: 1.375, label: 'Light — desk job/student, lifting 3–4×/week' },
-  { v: 1.55, label: 'Moderate — on your feet some of the day, lifting 4×/week' },
-  { v: 1.725, label: 'High — physical job or lots of walking, lifting 4–5×/week' },
+  { v: 1.375, label: 'Light (student / desk)' },
+  { v: 1.55, label: 'Moderate (on your feet some)' },
+  { v: 1.725, label: 'High (physical job / lots of walking)' },
 ];
