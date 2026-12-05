@@ -1,0 +1,723 @@
+// BulkUp — lean bulk tracker (vanilla JS PWA). All data stays in this browser (localStorage).
+import { FOODS, PROGRAM, HOME_PROGRAM, ACTIVITY } from './data.js';
+import { HOME_EX } from './home-exercises.js';
+
+/* ---------------- State ---------------- */
+const KEY = 'bulkup.v1';
+const DEFAULT = {
+  profile: { set: false, weight: 65, height: 170, age: 21, sex: 'm', activity: 1.55, surplus: 10, ppk: 1.8, fpk: 0.9 },
+  calAdjust: 0,          // kcal added/removed by weekly check-ins
+  lastAdjust: null,      // date of last applied adjustment
+  food: {},              // 'YYYY-MM-DD' -> [{uid, name, portion, qty, kcal, p, c, f}]
+  customFoods: [],       // same shape as FOODS
+  weights: {},           // 'YYYY-MM-DD' -> kg
+  workouts: [],          // [{id, date, dayId, dayName, exercises: [{name, sets: [{w, r}]}]}]
+  active: null,          // in-progress workout
+  trainMode: 'gym',      // 'gym' | 'home'
+  homeChoice: {},        // home slot key -> chosen variation id
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY));
+    if (!raw) return clone(DEFAULT);
+    return { ...clone(DEFAULT), ...raw, profile: { ...DEFAULT.profile, ...(raw.profile || {}) } };
+  } catch { return clone(DEFAULT); }
+}
+let S = load();
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  catch { toast('Could not save — storage may be full'); }
+}
+
+/* ---------------- Helpers ---------------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseD = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return ymd(d); };
+const today = () => ymd(new Date());
+const fmtDate = (s, opts = { weekday: 'short', day: 'numeric', month: 'short' }) => parseD(s).toLocaleDateString(undefined, opts);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const r1 = (n) => Math.round(n * 10) / 10;
+const fmtN = (n) => Math.round(n).toLocaleString();
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2200);
+}
+
+/* ---------------- Targets ---------------- */
+function targets() {
+  const p = S.profile;
+  // Mifflin-St Jeor BMR × activity factor = estimated maintenance
+  const bmr = 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'm' ? 5 : -161);
+  const maint = bmr * p.activity;
+  const kcal = Math.round((maint * (1 + p.surplus / 100) + S.calAdjust) / 10) * 10;
+  const protein = Math.round(p.weight * p.ppk);
+  const fat = Math.round(p.weight * p.fpk);
+  const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
+  return { maint: Math.round(maint / 10) * 10, kcal, protein, fat, carbs };
+}
+
+/* ---------------- Sheet (bottom modal) ---------------- */
+function openSheet(html, onMount) {
+  const sheet = $('#sheet'); const body = $('.sheet-body', sheet);
+  body.innerHTML = html; sheet.hidden = false;
+  onMount?.(body);
+}
+function closeSheet() { $('#sheet').hidden = true; $('.sheet-body').innerHTML = ''; }
+$('#sheet').addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
+
+function confirmSheet(message, okLabel, onOk, danger = true) {
+  openSheet(`
+    <h3>${esc(message)}</h3>
+    <div class="grid2">
+      <button class="btn" data-close type="button">Cancel</button>
+      <button class="btn ${danger ? 'danger' : 'primary'}" id="confirm-ok" type="button">${esc(okLabel)}</button>
+    </div>`, (b) => { $('#confirm-ok', b).onclick = () => { closeSheet(); onOk(); }; });
+}
+
+/* ---------------- Router ---------------- */
+let tab = 'today';
+const view = $('#view');
+function setHeader(title, extra = '') { $('#title').textContent = title; $('#topbar-extra').innerHTML = extra; }
+function render() {
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  ({ today: viewFood, train: viewTrain, weight: viewWeight, plan: viewPlan })[tab]();
+}
+document.querySelector('.tabbar').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]'); if (!b) return;
+  tab = b.dataset.tab; window.scrollTo(0, 0); render();
+});
+
+/* ======================================================================
+   FOOD
+   ====================================================================== */
+let foodDate = today();
+let foodQuery = '';
+let foodGroup = 'All';
+
+const allFoods = () => [...S.customFoods.map((f) => ({ ...f, group: 'My foods', custom: true })), ...FOODS];
+
+function dayTotals(date) {
+  return (S.food[date] || []).reduce((t, it) => ({
+    kcal: t.kcal + it.kcal * it.qty, p: t.p + it.p * it.qty, c: t.c + it.c * it.qty, f: t.f + it.f * it.qty,
+  }), { kcal: 0, p: 0, c: 0, f: 0 });
+}
+
+function macroBar(label, val, target, unit = 'g') {
+  const pct = target > 0 ? Math.min(100, (val / target) * 100) : 0;
+  const over = target > 0 && val > target * 1.1;
+  return `<div class="macro">
+    <div class="lbl"><span>${label}</span><b>${fmtN(val)} / ${fmtN(target)} ${unit}</b></div>
+    <div class="bar" role="progressbar" aria-label="${label}" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><div class="fill ${over ? 'over' : ''}" style="width:${pct}%"></div></div>
+  </div>`;
+}
+
+function foodListHTML() {
+  const q = foodQuery.trim().toLowerCase();
+  const list = allFoods().filter((f) => (foodGroup === 'All' || f.group === foodGroup) && (!q || f.name.toLowerCase().includes(q)));
+  if (!list.length) return `<div class="empty">No foods match. Add it as a custom food.</div>`;
+  return list.map((f) => `
+    <div class="item">
+      <button class="grow btn ghost" style="text-align:left;border:none;padding:0;min-height:0" data-action="pick-food" data-id="${esc(f.id)}" type="button">
+        <div class="name">${esc(f.name)}</div>
+        <div class="muted small">${esc(f.portion)} · ${fmtN(f.kcal)} kcal · ${r1(f.p)} g protein</div>
+      </button>
+      ${f.custom ? `<button class="icon-btn" title="Delete custom food" aria-label="Delete ${esc(f.name)}" data-action="del-custom" data-id="${esc(f.id)}" type="button">✕</button>` : ''}
+      <button class="icon-btn" aria-label="Add ${esc(f.name)}" data-action="pick-food" data-id="${esc(f.id)}" type="button">＋</button>
+    </div>`).join('');
+}
+
+function viewFood() {
+  setHeader('Food');
+  const t = targets();
+  const tot = dayTotals(foodDate);
+  const items = S.food[foodDate] || [];
+  const isToday = foodDate === today();
+  const groups = ['All', ...(S.customFoods.length ? ['My foods'] : []), 'Protein', 'Meals', 'Snacks'];
+  const remaining = t.kcal - tot.kcal;
+
+  view.innerHTML = `
+    ${!S.profile.set ? `<div class="card"><h2>Set your targets first</h2><p class="muted">Enter your weight, height and activity to get your calorie and protein targets. Until then, the numbers below use a 65 kg example.</p><button class="btn primary block" data-action="goto" data-tab="plan" type="button">Set my targets</button></div>` : ''}
+    <div class="card datenav">
+      <button class="icon-btn" data-action="day" data-n="-1" aria-label="Previous day" type="button">‹</button>
+      <strong>${isToday ? 'Today' : esc(fmtDate(foodDate))}</strong>
+      <button class="icon-btn" data-action="day" data-n="1" aria-label="Next day" type="button" ${isToday ? 'disabled' : ''}>›</button>
+    </div>
+
+    <div class="card stack">
+      <div class="row between">
+        <div><div class="big-kcal">${fmtN(tot.kcal)}</div><div class="muted">of ${fmtN(t.kcal)} kcal</div></div>
+        <div style="text-align:right"><div class="num" style="font-size:1.2rem;font-weight:600;color:${remaining >= 0 ? 'var(--text-primary)' : 'var(--warn)'}">${remaining >= 0 ? fmtN(remaining) + ' left' : fmtN(-remaining) + ' over'}</div><div class="muted small">kcal</div></div>
+      </div>
+      ${macroBar('Calories', tot.kcal, t.kcal, 'kcal')}
+      ${macroBar('Protein', tot.p, t.protein)}
+      ${macroBar('Carbs', tot.c, t.carbs)}
+      ${macroBar('Fat', tot.f, t.fat)}
+    </div>
+
+    <div class="card">
+      <h2>Logged ${isToday ? 'today' : ''} <span class="muted">(${items.length})</span></h2>
+      ${items.length ? `<div class="list">${items.map((it) => `
+        <div class="item">
+          <div class="grow"><div class="name">${esc(it.name)} ${it.qty !== 1 ? `<span class="muted">× ${it.qty}</span>` : ''}</div>
+          <div class="muted small">${fmtN(it.kcal * it.qty)} kcal · P ${r1(it.p * it.qty)} · C ${r1(it.c * it.qty)} · F ${r1(it.f * it.qty)}</div></div>
+          <button class="icon-btn" aria-label="Remove ${esc(it.name)}" data-action="del-log" data-uid="${it.uid}" type="button">🗑</button>
+        </div>`).join('')}</div>` : `<div class="empty">Nothing logged yet. Add foods below.</div>`}
+    </div>
+
+    <div class="card stack">
+      <div class="row between"><h2 style="margin:0">Add food</h2><button class="btn sm" data-action="custom-food" type="button">+ Custom</button></div>
+      <input id="food-search" type="search" placeholder="Search: dal, egg, momo…" value="${esc(foodQuery)}" aria-label="Search foods">
+      <div class="chips">${groups.map((g) => `<button class="chip ${g === foodGroup ? 'on' : ''}" data-action="group" data-g="${g}" type="button">${g}</button>`).join('')}</div>
+      <div class="list" id="food-list">${foodListHTML()}</div>
+      <p class="muted small" style="margin:0">Food values are approximate. Home portions vary, so adjust the amount if your bowl is bigger or smaller.</p>
+    </div>`;
+
+  $('#food-search').addEventListener('input', (e) => { foodQuery = e.target.value; $('#food-list').innerHTML = foodListHTML(); });
+}
+
+function pickFood(id) {
+  const f = allFoods().find((x) => x.id === id); if (!f) return;
+  openSheet(`
+    <h3>${esc(f.name)}</h3>
+    <div class="muted">1 portion = ${esc(f.portion)}</div>
+    <div class="stepper">
+      <button type="button" data-step="-0.5" aria-label="Less">−</button>
+      <input id="qty" type="number" inputmode="decimal" min="0.25" step="0.25" value="1" aria-label="Portions">
+      <button type="button" data-step="0.5" aria-label="More">＋</button>
+    </div>
+    <div id="qty-preview" class="muted"></div>
+    <div class="grid2"><button class="btn" data-close type="button">Cancel</button><button class="btn primary" id="add-food" type="button">Add</button></div>
+  `, (b) => {
+    const q = $('#qty', b);
+    const upd = () => { const n = num(q.value) || 0; $('#qty-preview', b).textContent = `${fmtN(f.kcal * n)} kcal · P ${r1(f.p * n)} g · C ${r1(f.c * n)} g · F ${r1(f.f * n)} g`; };
+    b.querySelectorAll('[data-step]').forEach((s) => s.onclick = () => { q.value = Math.max(0.25, (num(q.value) || 0) + Number(s.dataset.step)); upd(); });
+    q.oninput = upd; upd();
+    $('#add-food', b).onclick = () => {
+      const n = num(q.value); if (!n || n <= 0) return toast('Enter an amount');
+      (S.food[foodDate] ||= []).push({ uid: uid(), name: f.name, portion: f.portion, qty: n, kcal: f.kcal, p: f.p, c: f.c, f: f.f });
+      save(); closeSheet(); toast(`Added ${f.name}`); viewFood();
+    };
+  });
+}
+
+function customFoodSheet() {
+  openSheet(`
+    <h3>Custom food</h3>
+    <label>Name<input id="cf-name" placeholder="e.g. Hostel canteen khana set"></label>
+    <label>Portion<input id="cf-portion" placeholder="e.g. 1 plate"></label>
+    <div class="grid2">
+      <label>Calories (kcal)<input id="cf-kcal" type="number" inputmode="decimal"></label>
+      <label>Protein (g)<input id="cf-p" type="number" inputmode="decimal"></label>
+      <label>Carbs (g)<input id="cf-c" type="number" inputmode="decimal"></label>
+      <label>Fat (g)<input id="cf-f" type="number" inputmode="decimal"></label>
+    </div>
+    <div class="grid2"><button class="btn" data-close type="button">Cancel</button><button class="btn primary" id="cf-save" type="button">Save food</button></div>
+  `, (b) => {
+    $('#cf-save', b).onclick = () => {
+      const name = $('#cf-name', b).value.trim();
+      const kcal = num($('#cf-kcal', b).value);
+      if (!name || kcal == null) return toast('Name and calories are required');
+      S.customFoods.unshift({ id: 'c-' + uid(), name, portion: $('#cf-portion', b).value.trim() || '1 portion', kcal,
+        p: num($('#cf-p', b).value) || 0, c: num($('#cf-c', b).value) || 0, f: num($('#cf-f', b).value) || 0 });
+      save(); closeSheet(); foodGroup = 'My foods'; toast('Saved — tap it to log'); viewFood();
+    };
+  });
+}
+
+/* ======================================================================
+   TRAIN
+   ====================================================================== */
+const getDay = (id) => [...PROGRAM, ...HOME_PROGRAM].find((d) => d.id === id);
+const isSec = (def) => def.unit === 'sec';
+
+// Resolve a home slot + chosen variation into an exercise definition.
+function homeDef(slot, varId) {
+  const v = HOME_EX[varId] && slot.options.includes(varId) ? HOME_EX[varId] : HOME_EX[slot.def];
+  return { ...slot, name: v.name, varId: v.id, inc: 0, home: true };
+}
+function activeDef(i) {
+  const day = getDay(S.active.dayId); const ex = day.exercises[i];
+  return day.home ? homeDef(ex, S.active.exercises[i].varId) : ex;
+}
+const fmtSet = (s, unit) => (unit === 'sec' ? `${s.r}s` : unit === 'reps' ? `${s.r}` : `${s.w || 0}×${s.r}`);
+
+function lastFor(name) {
+  for (let i = S.workouts.length - 1; i >= 0; i--) {
+    const ex = S.workouts[i].exercises.find((e) => e.name === name);
+    if (ex && ex.sets.length) return { ex, date: S.workouts[i].date };
+  }
+  return null;
+}
+
+// Double progression. Gym: add weight. Home: move to the next harder variation.
+function suggestion(exDef) {
+  const last = lastFor(exDef.name);
+  const sec = isSec(exDef);
+  if (!last) {
+    return exDef.home
+      ? { w: '', tip: `First time: do as many clean ${sec ? 'seconds' : 'reps'} as you can, stopping 1–2 short of failure. Target ${exDef.lo}–${exDef.hi}${sec ? ' s' : ' reps'}.`, up: false }
+      : { w: '', tip: `First time: pick a weight you can lift for ${exDef.lo}–${exDef.hi} reps with 2–3 reps to spare.`, up: false };
+  }
+  const sets = last.ex.sets;
+  const unit = exDef.home ? exDef.unit : 'kg';
+  const lastTxt = sets.map((s) => fmtSet(s, unit)).join(', ');
+  const when = fmtDate(last.date, { day: 'numeric', month: 'short' });
+  const hitTop = sets.length >= exDef.sets && sets.every((s) => s.r >= exDef.hi);
+
+  if (exDef.home) {
+    if (hitTop) {
+      const nxt = exDef.options[exDef.options.indexOf(exDef.varId) + 1];
+      if (nxt) return { w: '', tip: `Last (${when}): ${lastTxt}. You hit ${exDef.hi}${sec ? ' s' : ''} on every set, so level up to ${HOME_EX[nxt].name}.`, up: true, next: nxt };
+      return { w: '', tip: `Last (${when}): ${lastTxt}. Top of range, so go slower (3 s down, 1 s pause) or add a set.`, up: true };
+    }
+    return { w: '', tip: `Last (${when}): ${lastTxt}. ${sec ? 'Add 5 seconds to at least one set.' : 'Beat it by at least 1 rep on one set.'}`, up: false };
+  }
+  const topW = Math.max(...sets.map((s) => s.w || 0));
+  if (hitTop && exDef.inc > 0) return { w: r1(topW + exDef.inc), tip: `Last (${when}): ${lastTxt}. You hit ${exDef.hi} reps on every set, so add ${exDef.inc} kg.`, up: true };
+  if (hitTop) return { w: topW || '', tip: `Last: ${lastTxt}. Top of range hit, so make it harder (slower reps, a pause, or a harder variation).`, up: true };
+  return { w: topW || '', tip: `Last: ${lastTxt}. Same weight, and aim to beat it by at least 1 rep.`, up: false };
+}
+
+function nextDayIndex(days) {
+  const ids = days.map((d) => d.id);
+  for (let i = S.workouts.length - 1; i >= 0; i--) {
+    const k = ids.indexOf(S.workouts[i].dayId);
+    if (k >= 0) return (k + 1) % days.length;
+  }
+  return 0;
+}
+
+function startWorkout(dayId) {
+  const day = getDay(dayId);
+  S.active = {
+    dayId, dayName: day.name, date: today(), started: Date.now(),
+    exercises: day.exercises.map((ex) => {
+      const def = day.home ? homeDef(ex, S.homeChoice[ex.key] || ex.def) : ex;
+      const sg = suggestion(def);
+      return { name: def.name, varId: def.varId, unit: day.home ? ex.unit : 'kg', sets: Array.from({ length: ex.sets }, () => ({ w: sg.w, r: '', done: false })) };
+    }),
+  };
+  save(); viewTrain();
+}
+
+function guideSheet(varId) {
+  const v = HOME_EX[varId]; if (!v) return;
+  openSheet(`
+    <div class="row between"><h3>${esc(v.name)}</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
+    <div class="ex-imgs big">${v.images.map((src, k) => `<figure><img src="${src}" alt="${esc(v.name)} — ${k ? 'end' : 'start'} position"><figcaption>${k ? 'End' : 'Start'}</figcaption></figure>`).join('')}</div>
+    <div class="muted small">Level: ${esc(v.level)} · Works: ${esc(v.muscles.join(', '))}</div>
+    <ol class="steps">${v.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+    <div class="muted small">Images and instructions: free-exercise-db (public domain).</div>`);
+}
+
+function viewTrain() {
+  if (S.active) return viewSession();
+  setHeader('Train');
+  const home = S.trainMode === 'home';
+  const days = home ? HOME_PROGRAM : PROGRAM;
+  const nextI = nextDayIndex(days);
+  const recent = S.workouts.slice(-12).reverse();
+  const guideIds = [...new Set(HOME_PROGRAM.flatMap((d) => d.exercises.flatMap((e) => e.options)))];
+  view.innerHTML = `
+    <div class="seg" role="group" aria-label="Where are you training?">
+      <button type="button" class="${!home ? 'on' : ''}" data-action="mode" data-v="gym">🏋️ Gym</button>
+      <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">🏠 Home (no equipment)</button>
+    </div>
+    <div class="card">
+      <h2>Start a workout</h2>
+      <div class="day-grid">
+        ${days.map((d, i) => `
+          <button class="day-btn ${i === nextI ? 'next' : ''}" data-action="start" data-day="${d.id}" type="button">
+            <b>${d.name}</b>
+            <span class="muted small">${d.exercises.length} exercises${i === nextI ? ' · up next' : ''}</span>
+          </button>`).join('')}
+      </div>
+      <p class="muted small" style="margin:12px 0 0">${home
+        ? 'Alternate Home A and Home B, 3–4 times a week (e.g. Sun A, Mon B, Wed A, Thu B). Once you hit the top of the range on every set, the app tells you which harder variation to move to.'
+        : 'Suggested week: Upper A (Sun), Lower A (Mon), rest (Tue), Upper B (Wed), Lower B (Thu). Deload every 6th week by doing half the sets.'}</p>
+    </div>
+    ${home ? `<div class="card">
+      <h2>Exercise guide</h2>
+      <p class="muted small" style="margin-top:-4px">Tap any exercise for step-by-step instructions.</p>
+      <div class="guide-grid">${guideIds.map((id) => `
+        <button class="guide-tile" data-action="guide" data-id="${id}" type="button">
+          <img src="${HOME_EX[id].images[1]}" alt="" loading="lazy"><span>${esc(HOME_EX[id].name)}</span>
+        </button>`).join('')}</div>
+    </div>` : ''}
+    <div class="card">
+      <h2>History</h2>
+      ${recent.length ? `<div class="list">${recent.map((w) => {
+        const sets = w.exercises.reduce((n, e) => n + e.sets.length, 0);
+        const vol = w.exercises.reduce((n, e) => n + (e.unit && e.unit !== 'kg' ? 0 : e.sets.reduce((m, s) => m + (s.w || 0) * s.r, 0)), 0);
+        return `<details class="item" style="display:block">
+          <summary class="row between"><span><b>${esc(w.dayName)}</b> <span class="muted">· ${esc(fmtDate(w.date))}</span></span><span class="muted small">${sets} sets${vol ? ` · ${fmtN(vol)} kg` : ''}</span></summary>
+          <div class="stack" style="margin-top:8px">
+            ${w.exercises.map((e) => `<div class="small"><b>${esc(e.name)}</b>: <span class="muted">${e.sets.map((s) => fmtSet(s, e.unit || 'kg')).join(', ')}</span></div>`).join('')}
+            <button class="btn sm danger" data-action="del-workout" data-id="${w.id}" type="button">Delete workout</button>
+          </div>
+        </details>`;
+      }).join('')}</div>` : `<div class="empty">No workouts yet. Start with the one marked “up next”.</div>`}
+    </div>`;
+}
+
+function viewSession() {
+  const a = S.active;
+  const day = getDay(a.dayId);
+  setHeader(a.dayName, `<button class="btn sm primary" data-action="finish" type="button">Finish</button>`);
+  view.innerHTML = `
+    ${a.exercises.map((ae, i) => {
+      const ex = activeDef(i);
+      const sg = suggestion(ex);
+      const sets = ae.sets;
+      const bw = !!day.home; const sec = isSec(ex);
+      const range = ex.lo === ex.hi ? `${ex.lo}` : `${ex.lo}–${ex.hi}`;
+      const v = bw ? HOME_EX[ex.varId] : null;
+      return `<div class="card ex" data-ex="${i}">
+        <div class="ex-head">
+          <div><h3>${esc(bw ? ex.slot : ex.name)}</h3><div class="muted small">${ex.sets} × ${range} ${sec ? 'seconds' : 'reps'} · rest ${Math.round((ex.rest / 60) * 10) / 10} min${ex.note ? ` · ${esc(ex.note)}` : ''}</div></div>
+        </div>
+        ${bw ? `
+          ${ex.options.length > 1 ? `<label>Variation<select data-var="${i}">${ex.options.map((id) => `<option value="${id}" ${id === ex.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' ⬆ level up' : ''}</option>`).join('')}</select></label>` : `<div><b>${esc(v.name)}</b></div>`}
+          <button class="ex-imgs" data-action="guide" data-id="${v.id}" type="button" aria-label="How to do ${esc(v.name)}">
+            ${v.images.map((src, k) => `<img src="${src}" alt="${esc(v.name)} — ${k ? 'end' : 'start'}" loading="lazy">`).join('')}
+            <span class="how">How to ›</span>
+          </button>` : ''}
+        <div class="tip ${sg.up ? 'up' : ''}">${esc(sg.tip)}</div>
+        <div class="set-row ${bw ? 'bw' : ''} muted small"><span class="n">Set</span>${bw ? '' : '<span style="text-align:center">kg</span>'}<span style="text-align:center">${sec ? 'seconds' : 'reps'}</span><span></span></div>
+        ${sets.map((s, j) => `
+          <div class="set-row ${bw ? 'bw' : ''}">
+            <span class="n">${j + 1}</span>
+            ${bw ? '' : `<input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(s.w)}" data-ex="${i}" data-set="${j}" data-field="w" aria-label="${esc(ex.name)} set ${j + 1} weight in kg">`}
+            <input type="number" inputmode="numeric" step="1" min="0" value="${esc(s.r)}" placeholder="${ex.hi}" data-ex="${i}" data-set="${j}" data-field="r" aria-label="${esc(ex.name)} set ${j + 1} ${sec ? 'seconds' : 'reps'}">
+            <button class="check ${s.done ? 'done' : ''}" data-action="set-done" data-ex="${i}" data-set="${j}" aria-label="Mark set ${j + 1} done" type="button">✓</button>
+          </div>`).join('')}
+        <div class="row">
+          <button class="btn sm" data-action="add-set" data-ex="${i}" type="button">+ Set</button>
+          ${sets.length > 1 ? `<button class="btn sm ghost" data-action="rm-set" data-ex="${i}" type="button">− Set</button>` : ''}
+          ${sec ? `<button class="btn sm" data-action="hold-timer" data-ex="${i}" data-secs="${ex.lo}" type="button">⏱ ${ex.lo}s timer</button>` : ''}
+        </div>
+      </div>`;
+    }).join('')}
+    <div class="grid2">
+      <button class="btn danger" data-action="cancel-workout" type="button">Discard</button>
+      <button class="btn primary" data-action="finish" type="button">Finish & save</button>
+    </div>`;
+}
+
+function finishWorkout() {
+  const a = S.active;
+  const exercises = a.exercises
+    .map((e) => ({ name: e.name, unit: e.unit || 'kg', ...(e.varId ? { varId: e.varId } : {}), sets: e.sets.filter((s) => num(s.r) > 0).map((s) => ({ w: num(s.w) || 0, r: num(s.r) })) }))
+    .filter((e) => e.sets.length);
+  if (!exercises.length) {
+    return confirmSheet('No reps logged. Discard this workout?', 'Discard', () => { S.active = null; save(); viewTrain(); });
+  }
+  S.workouts.push({ id: uid(), date: a.date, dayId: a.dayId, dayName: a.dayName, exercises });
+  S.active = null; save(); stopRest(); toast('Workout saved 💪'); viewTrain();
+}
+
+/* Rest timer */
+let restEnd = 0; let restTick = null;
+function startRest(sec, label = 'Rest') {
+  restEnd = Date.now() + sec * 1000;
+  $('#rest-label').textContent = label;
+  $('#rest-timer').hidden = false; $('#rest-timer').classList.remove('done');
+  clearInterval(restTick); restTick = setInterval(updateRest, 250); updateRest();
+}
+function updateRest() {
+  const left = Math.max(0, Math.round((restEnd - Date.now()) / 1000));
+  $('#rest-time').textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
+  if (left === 0) {
+    clearInterval(restTick); restTick = null;
+    $('#rest-timer').classList.add('done'); $('#rest-time').textContent = 'Go!';
+    try { navigator.vibrate?.([200, 100, 200]); } catch { /* not supported */ }
+    setTimeout(() => { if (!restTick) $('#rest-timer').hidden = true; }, 4000);
+  }
+}
+function stopRest() { clearInterval(restTick); restTick = null; $('#rest-timer').hidden = true; }
+$('#rest-stop').onclick = stopRest;
+$('#rest-add').onclick = () => { if (restTick) restEnd += 30000; else startRest(30); };
+
+/* ======================================================================
+   WEIGHT
+   ====================================================================== */
+function windowAvg(endDate, days = 7, min = 3) {
+  const vals = [];
+  for (let i = 0; i < days; i++) { const v = S.weights[addDays(endDate, -i)]; if (v != null) vals.push(v); }
+  return vals.length >= min ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+function countIn(endDate) { let n = 0; for (let i = 0; i < 7; i++) if (S.weights[addDays(endDate, -i)] != null) n++; return n; }
+
+function weeklyCheck() {
+  const t = today();
+  const w0 = windowAvg(t), w1 = windowAvg(addDays(t, -7)), w2 = windowAvg(addDays(t, -14));
+  if (w0 == null || w1 == null) {
+    return { html: `<div class="status"><span class="dot">•</span><div>Weigh in at least 3 times in each of the last two weeks to get a check-in. This week: <b>${countIn(t)}</b>/7 · Last week: <b>${countIn(addDays(t, -7))}</b>/7.</div></div>` };
+  }
+  const lo = w0 * 0.0025, hi = w0 * 0.005;
+  const cls = (ch) => (ch < lo ? 'low' : ch > hi ? 'high' : 'ok');
+  const ch1 = w0 - w1, c1 = cls(ch1);
+  const c2 = w2 != null ? cls(w1 - w2) : null;
+  const sign = (n) => (n >= 0 ? '+' : '−') + Math.abs(r1(n)).toFixed(2).replace(/0$/, '');
+  const head = `This week's average is <b>${r1(w0)} kg</b> (${sign(ch1)} kg vs last week). Target: +${lo.toFixed(2)} to +${hi.toFixed(2)} kg/week.`;
+  const recentlyAdjusted = S.lastAdjust && (parseD(t) - parseD(S.lastAdjust)) / 864e5 < 7;
+
+  if (c1 === 'ok') return { html: `<div class="status good"><span class="dot">✓</span><div>${head}<br>On track. Keep calories the same.</div></div>` };
+  if (recentlyAdjusted) return { html: `<div class="status warn"><span class="dot">!</span><div>${head}<br>You changed calories on ${esc(fmtDate(S.lastAdjust))}. Give it a full week before changing again.</div></div>` };
+  if (c1 === 'low' && c2 === 'low') return { html: `<div class="status bad"><span class="dot">↑</span><div>${head}<br>Under target for 2 weeks in a row. Add 150 kcal/day (e.g. a glass of milk + a banana).</div></div><button class="btn primary block" data-action="adjust" data-amt="150" type="button">Apply +150 kcal to my target</button>` };
+  if (c1 === 'high' && c2 === 'high') return { html: `<div class="status bad"><span class="dot">↓</span><div>${head}<br>Gaining faster than target for 2 weeks. That's likely extra fat, so cut 100 kcal/day.</div></div><button class="btn primary block" data-action="adjust" data-amt="-100" type="button">Apply −100 kcal to my target</button>` };
+  return { html: `<div class="status warn"><span class="dot">!</span><div>${head}<br>${c1 === 'low' ? 'A bit slow' : 'A bit fast'} this week, but one week can be noise. Check again next week before changing anything.</div></div>` };
+}
+
+function chartSVG() {
+  const t = today(); const start = addDays(t, -59);
+  const days = []; for (let d = start; d <= t; d = addDays(d, 1)) days.push(d);
+  const pts = days.map((d, i) => ({ i, d, w: S.weights[d] ?? null, avg: windowAvg(d) }));
+  const withW = pts.filter((p) => p.w != null);
+  if (withW.length < 2) return `<div class="empty">Log at least 2 weigh-ins to see your trend.</div>`;
+  const firstI = withW[0].i; const shown = pts.slice(firstI);
+  const vals = shown.flatMap((p) => [p.w, p.avg]).filter((v) => v != null);
+  let min = Math.min(...vals), max = Math.max(...vals);
+  const padY = Math.max(0.3, (max - min) * 0.15); min -= padY; max += padY;
+  const W = 340, H = 190, L = 38, R = 10, T = 10, B = 24;
+  const n = shown.length;
+  const x = (k) => L + (n === 1 ? 0 : (k / (n - 1)) * (W - L - R));
+  const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const ticks = 4; const grid = [];
+  for (let k = 0; k <= ticks; k++) { const v = min + (k / ticks) * (max - min); grid.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--text-secondary)">${v.toFixed(1)}</text>`); }
+  let path = ''; let pen = false;
+  shown.forEach((p, k) => { if (p.avg == null) { pen = false; return; } path += `${pen ? 'L' : 'M'}${x(k).toFixed(1)},${y(p.avg).toFixed(1)} `; pen = true; });
+  const dots = shown.map((p, k) => (p.w == null ? '' : `<circle cx="${x(k)}" cy="${y(p.w)}" r="4" fill="var(--accent-2)" stroke="var(--surface-1)" stroke-width="2"/>`)).join('');
+  const fmtS = (d) => fmtDate(d, { day: 'numeric', month: 'short' });
+  chartSVG.meta = { shown, x, y, W, H, L, R, T, B };
+  return `
+    <div class="legend"><span><i style="background:var(--accent-2)"></i>Daily weigh-in</span><span><i class="line" style="background:var(--accent)"></i>7-day average</span></div>
+    <div class="chart-wrap" id="chart-wrap">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Bodyweight over the last ${n} days with 7-day average">
+        ${grid.join('')}
+        <text x="${L}" y="${H - 6}" font-size="10" fill="var(--text-secondary)">${esc(fmtS(shown[0].d))}</text>
+        <text x="${W - R}" y="${H - 6}" font-size="10" text-anchor="end" fill="var(--text-secondary)">${esc(fmtS(shown[n - 1].d))}</text>
+        <path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+        ${dots}
+        <line id="xhair" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>
+        <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="chart-hit"/>
+      </svg>
+      <div class="tooltip" id="chart-tip" hidden></div>
+    </div>`;
+}
+
+function bindChart() {
+  const wrap = $('#chart-wrap'); if (!wrap) return;
+  const svg = $('svg', wrap); const tip = $('#chart-tip'); const xh = $('#xhair', svg);
+  const { shown, x, y, W } = chartSVG.meta;
+  const move = (e) => {
+    const rect = svg.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * W;
+    let best = null, bd = Infinity;
+    shown.forEach((p, k) => { if (p.w == null && p.avg == null) return; const d = Math.abs(x(k) - sx); if (d < bd) { bd = d; best = { p, k }; } });
+    if (!best) return;
+    const { p, k } = best;
+    xh.setAttribute('x1', x(k)); xh.setAttribute('x2', x(k)); xh.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.innerHTML = `<b>${esc(fmtDate(p.d))}</b><br>${p.w != null ? `Weigh-in: ${p.w} kg<br>` : ''}${p.avg != null ? `7-day avg: ${r1(p.avg)} kg` : ''}`;
+    const v = p.w ?? p.avg;
+    tip.style.left = `${(x(k) / W) * rect.width}px`; tip.style.top = `${(y(v) / chartSVG.meta.H) * rect.height}px`;
+  };
+  const leave = () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move); svg.addEventListener('pointerleave', leave);
+}
+
+function viewWeight() {
+  setHeader('Weight');
+  const dates = Object.keys(S.weights).sort().reverse();
+  const lastW = dates.length ? S.weights[dates[0]] : S.profile.weight;
+  const wc = weeklyCheck();
+  view.innerHTML = `
+    <div class="card stack">
+      <h2 style="margin:0">Log weight</h2>
+      <p class="muted small" style="margin:0">Weigh every morning after the toilet and before eating. The weekly average matters, not any single day.</p>
+      <div class="grid2">
+        <label>Date<input id="w-date" type="date" value="${today()}" max="${today()}"></label>
+        <label>Weight (kg)<input id="w-val" type="number" inputmode="decimal" step="0.1" value="${esc(S.weights[today()] ?? lastW)}"></label>
+      </div>
+      <button class="btn primary block" data-action="save-weight" type="button">Save weigh-in</button>
+    </div>
+    <div class="card stack"><h2 style="margin:0">Weekly check-in</h2>${wc.html}</div>
+    <div class="card"><h2>Trend (last 60 days)</h2>${chartSVG()}</div>
+    <div class="card">
+      <h2>Entries</h2>
+      ${dates.length ? `<div class="list">${dates.slice(0, 21).map((d) => `
+        <div class="item"><div class="grow">${esc(fmtDate(d))}</div><b class="num">${S.weights[d]} kg</b>
+        <button class="icon-btn" aria-label="Delete ${esc(d)}" data-action="del-weight" data-d="${d}" type="button">🗑</button></div>`).join('')}</div>` : `<div class="empty">No weigh-ins yet.</div>`}
+    </div>`;
+  bindChart();
+}
+
+/* ======================================================================
+   TARGETS / PLAN
+   ====================================================================== */
+function viewPlan() {
+  setHeader('Targets');
+  const p = S.profile; const t = targets();
+  const latest = Object.keys(S.weights).sort().pop();
+  const avgNow = windowAvg(today(), 7, 1);
+  const seg = (field, opts, fmt) => `<div class="seg" role="group">${opts.map((o) => `<button type="button" class="${p[field] === o ? 'on' : ''}" data-action="set" data-field="${field}" data-v="${o}">${fmt(o)}</button>`).join('')}</div>`;
+  view.innerHTML = `
+    <div class="card stack">
+      <h2 style="margin:0">Your daily targets</h2>
+      <div class="big-kcal">${fmtN(t.kcal)} <span class="muted" style="font-size:1rem;font-weight:400">kcal/day</span></div>
+      <div class="grid2" style="grid-template-columns:repeat(3,1fr)">
+        <div><div class="muted small">Protein</div><b class="num">${t.protein} g</b></div>
+        <div><div class="muted small">Carbs</div><b class="num">${t.carbs} g</b></div>
+        <div><div class="muted small">Fat</div><b class="num">${t.fat} g</b></div>
+      </div>
+      <div class="muted small">Estimated maintenance ${fmtN(t.maint)} kcal + ${p.surplus}% surplus${S.calAdjust ? ` ${S.calAdjust > 0 ? '+' : '−'} ${Math.abs(S.calAdjust)} kcal from check-ins` : ''}. Target gain: ${(p.weight * 0.0025).toFixed(2)}–${(p.weight * 0.005).toFixed(2)} kg/week.</div>
+      ${S.calAdjust ? `<button class="btn sm" data-action="reset-adjust" type="button">Reset check-in adjustments (${S.calAdjust > 0 ? '+' : ''}${S.calAdjust} kcal)</button>` : ''}
+      ${avgNow != null && Math.abs(avgNow - p.weight) >= 1 ? `<button class="btn sm" data-action="use-weight" data-v="${r1(avgNow)}" type="button">Update profile weight to your current average (${r1(avgNow)} kg)</button>` : ''}
+    </div>
+
+    <div class="card stack">
+      <h2 style="margin:0">About you</h2>
+      <div class="grid2">
+        <label>Weight (kg)<input type="number" inputmode="decimal" step="0.1" data-field="weight" value="${p.weight}"></label>
+        <label>Height (cm)<input type="number" inputmode="decimal" data-field="height" value="${p.height}"></label>
+        <label>Age<input type="number" inputmode="numeric" data-field="age" value="${p.age}"></label>
+        <label>Sex${seg('sex', ['m', 'f'], (o) => (o === 'm' ? 'Male' : 'Female'))}</label>
+      </div>
+      <label>Activity<select data-field="activity">${ACTIVITY.map((a) => `<option value="${a.v}" ${p.activity === a.v ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}</select></label>
+      <label>Surplus${seg('surplus', [5, 10, 15], (o) => `${o}%${o === 10 ? ' (rec.)' : ''}`)}</label>
+      <label>Protein per kg${seg('ppk', [1.6, 1.8, 2.0, 2.2], (o) => `${o.toFixed(1)} g`)}</label>
+      <label>Fat per kg${seg('fpk', [0.7, 0.9, 1.1], (o) => `${o.toFixed(1)} g`)}</label>
+      ${!p.set ? `<button class="btn primary block" data-action="confirm-profile" type="button">Save my targets</button>` : `<div class="muted small">Changes save automatically.</div>`}
+    </div>
+
+    <div class="card stack">
+      <h2 style="margin:0">Your data</h2>
+      <p class="muted small" style="margin:0">Everything is stored on this device only. Export a backup now and then, especially before clearing browser data.</p>
+      <div class="grid2">
+        <button class="btn" data-action="export" type="button">Export backup</button>
+        <label class="btn" style="display:flex;align-items:center;justify-content:center;color:var(--text-primary);font-size:1rem">Import backup<input id="import-file" type="file" accept="application/json,.json" hidden></label>
+      </div>
+      <button class="btn danger" data-action="reset-all" type="button">Delete all data</button>
+      ${latest ? `<div class="muted small">Last weigh-in: ${esc(fmtDate(latest))}</div>` : ''}
+    </div>
+
+    <div class="card muted small">
+      Maintenance is estimated with the Mifflin–St Jeor formula × activity. It's a starting point, and the weekly check-in corrects it using your real weight trend. Protein 1.6–2.2 g/kg, a 10–20% surplus and gaining 0.25–0.5% of bodyweight per week follow the Lean Bulk Guide's sources. Not medical advice.
+    </div>`;
+
+  view.querySelectorAll('input[data-field], select[data-field]').forEach((el) => {
+    el.addEventListener('change', () => {
+      const v = num(el.value); if (v == null || v <= 0) { toast('Enter a valid number'); return; }
+      S.profile[el.dataset.field] = v; save(); viewPlan();
+    });
+  });
+  $('#import-file').addEventListener('change', importData);
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `bulkup-backup-${today()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function importData(e) {
+  const file = e.target.files?.[0]; if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const data = JSON.parse(rd.result);
+      if (!data || typeof data !== 'object' || !data.profile) throw new Error('bad');
+      confirmSheet('Replace all current data with this backup?', 'Replace', () => {
+        S = { ...clone(DEFAULT), ...data, profile: { ...DEFAULT.profile, ...data.profile } }; save(); toast('Backup restored'); render();
+      });
+    } catch { toast('That file is not a BulkUp backup'); }
+  };
+  rd.readAsText(file);
+}
+
+/* ======================================================================
+   Global click handling
+   ====================================================================== */
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]'); if (!el) return;
+  const a = el.dataset.action;
+  switch (a) {
+    case 'goto': tab = el.dataset.tab; render(); break;
+    // food
+    case 'day': { const n = Number(el.dataset.n); const nd = addDays(foodDate, n); if (nd <= today()) { foodDate = nd; viewFood(); } break; }
+    case 'group': foodGroup = el.dataset.g; viewFood(); break;
+    case 'pick-food': pickFood(el.dataset.id); break;
+    case 'custom-food': customFoodSheet(); break;
+    case 'del-custom': confirmSheet('Delete this custom food?', 'Delete', () => { S.customFoods = S.customFoods.filter((f) => f.id !== el.dataset.id); save(); viewFood(); }); break;
+    case 'del-log': S.food[foodDate] = (S.food[foodDate] || []).filter((it) => it.uid !== el.dataset.uid); if (!S.food[foodDate].length) delete S.food[foodDate]; save(); viewFood(); break;
+    // train
+    case 'start': startWorkout(el.dataset.day); window.scrollTo(0, 0); break;
+    case 'set-done': {
+      const i = +el.dataset.ex, j = +el.dataset.set; const s = S.active.exercises[i].sets[j];
+      s.done = !s.done;
+      if (s.done && !(num(s.r) > 0)) s.r = activeDef(i).hi;
+      save(); el.classList.toggle('done', s.done);
+      const rInput = view.querySelector(`input[data-ex="${i}"][data-set="${j}"][data-field="r"]`); if (rInput) rInput.value = s.r;
+      if (s.done) startRest(activeDef(i).rest);
+      break;
+    }
+    case 'add-set': { const sets = S.active.exercises[+el.dataset.ex].sets; const last = sets[sets.length - 1]; sets.push({ w: last?.w ?? '', r: '', done: false }); save(); viewSession(); break; }
+    case 'rm-set': { const sets = S.active.exercises[+el.dataset.ex].sets; if (sets.length > 1) sets.pop(); save(); viewSession(); break; }
+    case 'finish': finishWorkout(); break;
+    case 'mode': S.trainMode = el.dataset.v; save(); viewTrain(); break;
+    case 'guide': guideSheet(el.dataset.id); break;
+    case 'hold-timer': startRest(Number(el.dataset.secs), 'Hold'); break;
+    case 'cancel-workout': confirmSheet('Discard this workout?', 'Discard', () => { S.active = null; save(); stopRest(); viewTrain(); }); break;
+    case 'del-workout': confirmSheet('Delete this workout from history?', 'Delete', () => { S.workouts = S.workouts.filter((w) => w.id !== el.dataset.id); save(); viewTrain(); }); break;
+    // weight
+    case 'save-weight': {
+      const d = $('#w-date').value; const v = num($('#w-val').value);
+      if (!d || d > today()) return toast('Pick a valid date');
+      if (v == null || v < 25 || v > 300) return toast('Enter a weight in kg');
+      S.weights[d] = r1(v); save(); toast('Weigh-in saved'); viewWeight(); break;
+    }
+    case 'del-weight': delete S.weights[el.dataset.d]; save(); viewWeight(); break;
+    case 'adjust': S.calAdjust += Number(el.dataset.amt); S.lastAdjust = today(); save(); toast(`Target now ${fmtN(targets().kcal)} kcal`); viewWeight(); break;
+    // plan
+    case 'set': { const f = el.dataset.field; S.profile[f] = f === 'sex' ? el.dataset.v : Number(el.dataset.v); save(); viewPlan(); break; }
+    case 'confirm-profile': S.profile.set = true; save(); toast('Targets saved'); viewPlan(); break;
+    case 'reset-adjust': S.calAdjust = 0; S.lastAdjust = null; save(); viewPlan(); break;
+    case 'use-weight': S.profile.weight = Number(el.dataset.v); save(); viewPlan(); break;
+    case 'export': exportData(); break;
+    case 'reset-all': confirmSheet('Delete ALL data on this device? This cannot be undone.', 'Delete everything', () => { S = clone(DEFAULT); save(); render(); }); break;
+  }
+});
+
+// Changing a home exercise variation
+view.addEventListener('change', (e) => {
+  const sel = e.target.closest('select[data-var]'); if (!sel || !S.active) return;
+  const i = +sel.dataset.var; const def = activeDef(i);
+  const ae = S.active.exercises[i];
+  ae.varId = sel.value; ae.name = HOME_EX[sel.value].name;
+  S.homeChoice[def.key] = sel.value; save(); viewSession();
+});
+
+// Workout inputs save as you type (no re-render, so focus stays put)
+view.addEventListener('input', (e) => {
+  const el = e.target; if (!S.active || el.dataset.field == null || el.dataset.set == null) return;
+  const s = S.active.exercises[+el.dataset.ex].sets[+el.dataset.set];
+  s[el.dataset.field] = el.value === '' ? '' : num(el.value);
+  save();
+});
+
+/* ---------------- Boot ---------------- */
+if (!S.profile.set) tab = 'plan';
+render();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
