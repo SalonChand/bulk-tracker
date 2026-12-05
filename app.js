@@ -1,5 +1,5 @@
 // BulkUp — lean bulk tracker (vanilla JS PWA). All data stays in this browser (localStorage).
-import { FOODS, PROGRAM, HOME_PROGRAM, ACTIVITY } from './data.js';
+import { FOODS, PROGRAM, HOME_PROGRAM, WEEK, ACTIVITY } from './data.js';
 import { HOME_EX } from './home-exercises.js';
 
 /* ---------------- State ---------------- */
@@ -16,6 +16,7 @@ const DEFAULT = {
   trainMode: 'gym',      // 'gym' | 'home'
   homeChoice: {},        // home slot key -> chosen variation id
   hideInstall: false,    // dismissed the iPhone install tip
+  dayPrefs: {},          // per-workout choices from the options screen
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -100,7 +101,7 @@ function render(animate = true) {
   ({ home: viewHome, today: viewFood, train: viewTrain, weight: viewWeight, plan: viewPlan })[tab]();
   if (animate) { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); }
 }
-function go(t) { tab = t; window.scrollTo(0, 0); render(); }
+function go(t) { if (t !== 'train') plan = null; tab = t; window.scrollTo(0, 0); render(); }
 document.querySelector('.tabbar').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]'); if (!b) return;
   if (b.dataset.tab === tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -269,7 +270,7 @@ function viewHome() {
   const quote = QUOTES[(daysBetween('2026-01-01', td) % QUOTES.length + QUOTES.length) % QUOTES.length];
 
   // hero workout
-  const home = S.trainMode === 'home'; const days = home ? HOME_PROGRAM : PROGRAM;
+  const home = S.trainMode === 'home'; const days = home ? WEEK : PROGRAM;
   const nd = days[nextDayIndex(days)];
   const firstVar = home ? HOME_EX[S.homeChoice[nd.exercises[0].key] || nd.exercises[0].def] : null;
   const estMin = Math.round(nd.exercises.reduce((n, e) => n + e.sets * (45 + e.rest), 0) / 60);
@@ -287,8 +288,8 @@ function viewHome() {
   const heroBtn = S.active
     ? `<button class="btn go block hero-btn" data-action="goto" data-tab="train" type="button">▶ Resume ${esc(S.active.dayName)}</button>`
     : m.train
-      ? `<button class="btn block hero-btn ghost-light" data-action="start" data-day="${nd.id}" type="button">✓ Trained today · go again</button>`
-      : `<button class="btn go block hero-btn" data-action="start" data-day="${nd.id}" type="button">▶ Start workout</button>`;
+      ? `<button class="btn block hero-btn ghost-light" data-action="plan" data-day="${nd.id}" type="button">✓ Trained today · go again</button>`
+      : `<button class="btn go block hero-btn" data-action="plan" data-day="${nd.id}" type="button">▶ Start workout</button>`;
 
   const mRow = (ok, label, right, tabName, extra = '') => `
     <button class="m-row ${ok ? 'ok' : ''}" data-action="goto" data-tab="${tabName}" type="button">
@@ -312,7 +313,7 @@ function viewHome() {
       ${firstVar ? '' : `<svg class="hero-ico" viewBox="0 0 24 24">${QI.dumbbell}</svg>`}
       <div class="hero-content">
         <div class="hero-day">DAY ${dayNo} OF YOUR BULK</div>
-        <div class="hero-title">${home ? '🏠' : '🏋️'} ${esc(S.active ? S.active.dayName : nd.name)}</div>
+        <div class="hero-title">${S.active ? '▶' : home ? nd.emoji : '🏋️'} ${esc(S.active ? S.active.dayName : nd.name)}</div>
         <div class="hero-meta">${nd.exercises.length} exercises · ~${estMin} min${firstVar ? ` · starts with ${esc(firstVar.name)}` : ''}</div>
         ${heroBtn}
       </div>
@@ -519,19 +520,22 @@ function customFoodSheet() {
 /* ======================================================================
    TRAIN
    ====================================================================== */
-const getDay = (id) => [...PROGRAM, ...HOME_PROGRAM].find((d) => d.id === id);
+const getDay = (id) => [...PROGRAM, ...WEEK, ...HOME_PROGRAM].find((d) => d.id === id);
 const isSec = (def) => def.unit === 'sec';
+const todayWeek = () => WEEK.find((d) => d.day === new Date().getDay());
 
 // Resolve a home slot + chosen variation into an exercise definition.
 function homeDef(slot, varId) {
   const v = HOME_EX[varId] && slot.options.includes(varId) ? HOME_EX[varId] : HOME_EX[slot.def];
-  return { ...slot, name: v.name, varId: v.id, inc: 0, home: true };
+  return { ...slot, name: v.name, varId: v.id, unit: v.unit, load: v.load, inc: v.load ? 1 : 0, equip: v.equip, home: true };
 }
+// Each exercise in a workout carries its own definition, so custom plans (added/removed exercises) work.
 function activeDef(i) {
-  const day = getDay(S.active.dayId); const ex = day.exercises[i];
-  return day.home ? homeDef(ex, S.active.exercises[i].varId) : ex;
+  const ae = S.active.exercises[i];
+  const base = ae.def || getDay(S.active.dayId)?.exercises[i];
+  return base.home || (!ae.def && getDay(S.active.dayId)?.home) ? homeDef({ ...base, home: true }, ae.varId) : base;
 }
-const fmtSet = (s, unit) => (unit === 'sec' ? `${s.r}s` : unit === 'reps' ? `${s.r}` : `${s.w || 0}×${s.r}`);
+const fmtSet = (s, unit) => (unit === 'sec' ? `${s.r}s` : unit === 'reps' ? (s.w > 0 ? `${s.w}kg×${s.r}` : `${s.r}`) : `${s.w || 0}×${s.r}`);
 
 function lastFor(name) {
   for (let i = S.workouts.length - 1; i >= 0; i--) {
@@ -541,11 +545,12 @@ function lastFor(name) {
   return null;
 }
 
-// Double progression. Gym: add weight. Home: move to the next harder variation.
+// Double progression. Gym/backpack: add weight. Bodyweight: move to the next harder variation.
 function suggestion(exDef) {
   const last = lastFor(exDef.name);
   const sec = isSec(exDef);
   if (!last) {
+    if (exDef.home && exDef.load) return { w: '', tip: `First time: fill a backpack (books/water bottles) so ${exDef.lo}–${exDef.hi} reps feel hard by the end. Weigh it on your scale and enter the kg.`, up: false };
     return exDef.home
       ? { w: '', tip: `First time: do as many clean ${sec ? 'seconds' : 'reps'} as you can, stopping 1–2 short of failure. Target ${exDef.lo}–${exDef.hi}${sec ? ' s' : ' reps'}.`, up: false }
       : { w: '', tip: `First time: pick a weight you can lift for ${exDef.lo}–${exDef.hi} reps with 2–3 reps to spare.`, up: false };
@@ -555,7 +560,12 @@ function suggestion(exDef) {
   const lastTxt = sets.map((s) => fmtSet(s, unit)).join(', ');
   const when = fmtDate(last.date, { day: 'numeric', month: 'short' });
   const hitTop = sets.length >= exDef.sets && sets.every((s) => s.r >= exDef.hi);
+  const topW = Math.max(0, ...sets.map((s) => s.w || 0));
 
+  if (exDef.home && exDef.load) {
+    if (hitTop) return { w: r1(topW + 1), tip: `Last (${when}): ${lastTxt}. You hit ${exDef.hi} on every set, so add about 1 kg to the bag (a book or a bottle).`, up: true };
+    return { w: topW || '', tip: `Last (${when}): ${lastTxt}. Same bag, and beat it by at least 1 rep.`, up: false };
+  }
   if (exDef.home) {
     if (hitTop) {
       const nxt = exDef.options[exDef.options.indexOf(exDef.varId) + 1];
@@ -564,13 +574,13 @@ function suggestion(exDef) {
     }
     return { w: '', tip: `Last (${when}): ${lastTxt}. ${sec ? 'Add 5 seconds to at least one set.' : 'Beat it by at least 1 rep on one set.'}`, up: false };
   }
-  const topW = Math.max(...sets.map((s) => s.w || 0));
   if (hitTop && exDef.inc > 0) return { w: r1(topW + exDef.inc), tip: `Last (${when}): ${lastTxt}. You hit ${exDef.hi} reps on every set, so add ${exDef.inc} kg.`, up: true };
   if (hitTop) return { w: topW || '', tip: `Last: ${lastTxt}. Top of range hit, so make it harder (slower reps, a pause, or a harder variation).`, up: true };
   return { w: topW || '', tip: `Last: ${lastTxt}. Same weight, and aim to beat it by at least 1 rep.`, up: false };
 }
 
 function nextDayIndex(days) {
+  if (days === WEEK) return WEEK.findIndex((d) => d.day === new Date().getDay());
   const ids = days.map((d) => d.id);
   for (let i = S.workouts.length - 1; i >= 0; i--) {
     const k = ids.indexOf(S.workouts[i].dayId);
@@ -579,25 +589,164 @@ function nextDayIndex(days) {
   return 0;
 }
 
-function startWorkout(dayId) {
-  const day = getDay(dayId);
+const estMinutes = (items) => Math.max(1, Math.round(items.reduce((n, it) => n + it.sets * (45 + (it.def.rest || 60)), 0) / 60));
+
+/* ---------- Workout options (shown before every workout) ---------- */
+let plan = null; // { dayId, items: [{ def, varId, sets, on }] }
+
+function defaultItems(day) {
+  return day.exercises.map((ex) => ({
+    def: { ...ex, home: !!day.home },
+    varId: day.home ? (S.homeChoice[ex.key] && ex.options.includes(S.homeChoice[ex.key]) ? S.homeChoice[ex.key] : ex.def) : undefined,
+    sets: ex.sets, on: true,
+  }));
+}
+
+function openPlan(dayId) {
+  const day = getDay(dayId); if (!day) return;
+  let items = defaultItems(day);
+  const pref = S.dayPrefs?.[dayId];
+  if (pref?.length) {
+    // Re-apply saved choices onto the current program, keep any extra exercises you added
+    items = items.map((it) => { const p = pref.find((x) => x.key === it.def.key); return p ? { ...it, sets: p.sets, on: p.on, varId: it.def.home && it.def.options.includes(p.varId) ? p.varId : it.varId } : it; });
+    pref.filter((p) => p.extra).forEach((p) => items.push({ def: p.def, varId: p.varId, sets: p.sets, on: p.on, extra: true }));
+  }
+  plan = { dayId, items };
+  tab = 'train'; syncTabbar(); window.scrollTo(0, 0); viewTrain();
+}
+
+function itemDef(it) { return it.def.home ? homeDef(it.def, it.varId) : it.def; }
+
+function viewPlanScreen() {
+  const day = getDay(plan.dayId);
+  const onItems = plan.items.filter((it) => it.on);
+  const totalSets = onItems.reduce((n, it) => n + it.sets, 0);
+  setHeader(day.home && day.short ? `${day.emoji} ${day.name}` : day.name, '', day.home && day.day != null ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day.day] : 'Workout options');
+  const needsBag = onItems.some((it) => itemDef(it).load);
+  view.innerHTML = `
+    <button class="back-link" data-p="back" type="button">‹ All workouts</button>
+    <div class="card p-summary">
+      <div><b class="num">${onItems.length}</b><span>exercises</span></div>
+      <div><b class="num">${totalSets}</b><span>sets</span></div>
+      <div><b class="num">~${estMinutes(onItems)}</b><span>minutes</span></div>
+    </div>
+    ${needsBag ? '<div class="tip">🎒 You\'ll need a backpack loaded with books or water bottles. Weigh it once on your scale so you can log the kg.</div>' : ''}
+    <div class="p-list">
+      ${plan.items.map((it, i) => {
+        const d = itemDef(it); const v = d.home ? HOME_EX[d.varId] : null;
+        const range = d.lo === d.hi ? `${d.lo}` : `${d.lo}–${d.hi}`;
+        return `<div class="p-item ${it.on ? '' : 'off'}">
+          ${v ? `<button class="p-thumb" data-action="guide" data-id="${v.id}" type="button" aria-label="How to do ${esc(v.name)}"><img src="${v.images[1]}" alt="" loading="lazy"></button>`
+              : `<div class="p-thumb gym"><svg viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/></svg></div>`}
+          <div class="p-main">
+            <div class="p-name">${esc(d.name)}</div>
+            <div class="muted small">${range}${isSec(d) ? ' s' : ' reps'}${d.note ? ` · ${esc(d.note)}` : ''}${v?.equip ? ` · ${esc(v.equip)}` : ''}</div>
+            ${d.home && d.options.length > 1 ? `<label class="p-var"><span>${esc(v.name)} ▾</span><select data-pvar="${i}" aria-label="Variation for ${esc(d.slot)}">${d.options.map((id, k) => `<option value="${id}" ${id === d.varId ? 'selected' : ''}>${k + 1}. ${esc(HOME_EX[id].name)}</option>`).join('')}</select></label>` : ''}
+            <div class="p-sets">
+              <button data-p="sets" data-i="${i}" data-d="-1" type="button" aria-label="Fewer sets" ${it.sets <= 1 ? 'disabled' : ''}>−</button>
+              <b class="num">${it.sets}</b><span>sets</span>
+              <button data-p="sets" data-i="${i}" data-d="1" type="button" aria-label="More sets" ${it.sets >= 8 ? 'disabled' : ''}>+</button>
+            </div>
+          </div>
+          <button class="p-toggle ${it.on ? 'on' : ''}" data-p="toggle" data-i="${i}" type="button" aria-label="${it.on ? 'Remove' : 'Include'} ${esc(d.name)}">${it.on ? '✓' : '+'}</button>
+        </div>`;
+      }).join('')}
+    </div>
+    <button class="btn block" data-p="add" type="button">+ Add exercise</button>
+    ${S.dayPrefs?.[plan.dayId] ? '<button class="g-skip" data-p="reset" type="button">Reset this day to default</button>' : ''}
+    <div class="p-start-space"></div>
+    <div class="p-start"><button class="btn go block" data-p="start" type="button" ${onItems.length ? '' : 'disabled'}>▶ Start · ${onItems.length} exercises · ~${estMinutes(onItems)} min</button></div>`;
+}
+
+function libraryIds(dayIsHome) {
+  if (!dayIsHome) {
+    const seen = new Map();
+    PROGRAM.forEach((d) => d.exercises.forEach((e) => { if (!seen.has(e.name)) seen.set(e.name, e); }));
+    return [...seen.values()];
+  }
+  return Object.values(HOME_EX);
+}
+
+const MUSCLE_GROUP = (m) => (/chest/.test(m) ? 'Chest' : /biceps|triceps|forearms/.test(m) ? 'Arms' : /abdominals|obliques/.test(m) ? 'Abs' : /shoulders/.test(m) ? 'Shoulders' : /quadriceps|hamstrings|calves|adductors|abductors/.test(m) ? 'Legs' : /glutes|lower back/.test(m) ? 'Glutes & back' : 'Back');
+
+function addExerciseSheet() {
+  const day = getDay(plan.dayId);
+  if (!day.home) {
+    const list = libraryIds(false);
+    openSheet(`<h3>Add exercise</h3><div class="list">${list.map((e, k) => `<button class="item btn ghost" style="text-align:left;border-radius:0" data-add="${k}" type="button"><span class="grow"><span class="name">${esc(e.name)}</span><br><span class="muted small">${e.sets} × ${e.lo}–${e.hi}</span></span><span class="chev">＋</span></button>`).join('')}</div>`, (b) => {
+      b.querySelectorAll('[data-add]').forEach((btn) => btn.onclick = () => {
+        const e = list[+btn.dataset.add];
+        plan.items.push({ def: { ...e, key: 'x-' + uid(), home: false }, sets: e.sets, on: true, extra: true });
+        closeSheet(); viewPlanScreen(); toast(`Added ${e.name}`);
+      });
+    });
+    return;
+  }
+  const groups = {};
+  Object.values(HOME_EX).forEach((v) => { const g = MUSCLE_GROUP(v.muscles[0] || ''); (groups[g] ||= []).push(v); });
+  const order = ['Chest', 'Arms', 'Abs', 'Shoulders', 'Legs', 'Glutes & back', 'Back'].filter((g) => groups[g]);
+  openSheet(`<h3>Add exercise</h3>
+    <div class="chips" id="lib-chips">${order.map((g, k) => `<button class="chip ${k === 0 ? 'on' : ''}" data-g="${g}" type="button">${g}</button>`).join('')}</div>
+    <div class="guide-grid" id="lib-grid"></div>`, (b) => {
+    const show = (g) => {
+      b.querySelectorAll('#lib-chips .chip').forEach((c) => c.classList.toggle('on', c.dataset.g === g));
+      $('#lib-grid', b).innerHTML = groups[g].map((v) => `<button class="guide-tile" data-add="${v.id}" type="button"><img src="${v.images[1]}" alt="" loading="lazy"><span>${esc(v.name)}</span></button>`).join('');
+      b.querySelectorAll('[data-add]').forEach((btn) => btn.onclick = () => {
+        const v = HOME_EX[btn.dataset.add];
+        const sec = v.unit === 'sec';
+        plan.items.push({ def: { key: 'x-' + uid(), slot: v.name, options: [v.id], def: v.id, sets: 3, lo: sec ? 20 : 10, hi: sec ? 45 : 15, unit: v.unit, rest: 60, note: '', home: true }, varId: v.id, sets: 3, on: true, extra: true });
+        closeSheet(); viewPlanScreen(); toast(`Added ${v.name}`);
+      });
+    };
+    b.querySelectorAll('#lib-chips .chip').forEach((c) => c.onclick = () => show(c.dataset.g));
+    show(order[0]);
+  });
+}
+
+function startFromPlan() {
+  const day = getDay(plan.dayId);
+  const items = plan.items.filter((it) => it.on);
+  if (!items.length) return toast('Pick at least one exercise');
+  // remember choices for next time
+  (S.dayPrefs ||= {})[plan.dayId] = plan.items.map((it) => ({ key: it.def.key, varId: it.varId, sets: it.sets, on: it.on, ...(it.extra ? { extra: true, def: it.def } : {}) }));
+  items.forEach((it) => { if (it.def.home && !it.extra) S.homeChoice[it.def.key] = it.varId; });
   S.active = {
-    dayId, dayName: day.name, date: today(), started: Date.now(), pos: { ex: 0, set: 0 }, phase: 'work',
-    exercises: day.exercises.map((ex) => {
-      const def = day.home ? homeDef(ex, S.homeChoice[ex.key] || ex.def) : ex;
-      const sg = suggestion(def);
-      return { name: def.name, varId: def.varId, unit: day.home ? ex.unit : 'kg', sets: Array.from({ length: ex.sets }, () => ({ w: sg.w, r: '', done: false })) };
+    dayId: day.id, dayName: day.home && day.short ? `${day.name}` : day.name, date: today(), started: Date.now(), pos: { ex: 0, set: 0 }, phase: 'work',
+    exercises: items.map((it) => {
+      const d = itemDef(it); const sg = suggestion({ ...d, sets: it.sets });
+      return { name: d.name, varId: d.varId, unit: d.home ? d.unit : 'kg', def: { ...it.def }, sets: Array.from({ length: it.sets }, () => ({ w: sg.w, r: '', done: false })) };
     }),
   };
-  unlockAudio(); save(); viewTrain();
+  plan = null; unlockAudio(); save(); viewTrain();
 }
+
+view.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-p]'); if (!b || !plan) return;
+  const i = +b.dataset.i;
+  switch (b.dataset.p) {
+    case 'back': plan = null; window.scrollTo(0, 0); viewTrain(); break;
+    case 'sets': plan.items[i].sets = Math.max(1, Math.min(8, plan.items[i].sets + Number(b.dataset.d))); viewPlanScreen(); break;
+    case 'toggle': plan.items[i].on = !plan.items[i].on; viewPlanScreen(); break;
+    case 'add': addExerciseSheet(); break;
+    case 'reset': delete S.dayPrefs[plan.dayId]; save(); openPlan(plan.dayId); toast('Back to default'); break;
+    case 'start': startFromPlan(); break;
+  }
+});
+view.addEventListener('change', (e) => {
+  const sel = e.target.closest('select[data-pvar]'); if (!sel || !plan) return;
+  plan.items[+sel.dataset.pvar].varId = sel.value; viewPlanScreen();
+});
+
+// Kept for older buttons: starting a day now always goes through the options screen.
+function startWorkout(dayId) { openPlan(dayId); }
 
 function guideSheet(varId) {
   const v = HOME_EX[varId]; if (!v) return;
   openSheet(`
     <div class="row between"><h3>${esc(v.name)}</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
-    <div class="ex-imgs big">${v.images.map((src, k) => `<figure><img src="${src}" alt="${esc(v.name)} — ${k ? 'end' : 'start'} position"><figcaption>${k ? 'End' : 'Start'}</figcaption></figure>`).join('')}</div>
-    <div class="muted small">Level: ${esc(v.level)} · Works: ${esc(v.muscles.join(', '))}</div>
+    <div class="ex-imgs big">${v.images.map((src, k) => `<figure><img src="${src}" alt="${esc(v.name)}: ${k ? 'end' : 'start'} position"><figcaption>${k ? 'End' : 'Start'}</figcaption></figure>`).join('')}</div>
+    <div class="muted small">Level: ${esc(v.level)} · Works: ${esc(v.muscles.join(', '))}${v.equip ? ` · Needs: ${esc(v.equip)}` : ''}</div>
+    ${v.load ? '<div class="tip">🎒 The photo shows dumbbells. Use a loaded backpack or two filled water bottles instead.</div>' : ''}
     <ol class="steps">${v.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     <div class="muted small">Images and instructions: free-exercise-db (public domain).</div>`);
 }
@@ -605,43 +754,58 @@ function guideSheet(varId) {
 function viewTrain() {
   if (S.active) return renderGuided();
   closeGuided();
+  if (plan) return viewPlanScreen();
   setHeader('Train');
   const home = S.trainMode === 'home';
-  const days = home ? HOME_PROGRAM : PROGRAM;
-  const nextI = nextDayIndex(days);
   const recent = S.workouts.slice(-12).reverse();
-  const guideIds = [...new Set(HOME_PROGRAM.flatMap((d) => d.exercises.flatMap((e) => e.options)))];
+  const td = today(); const wkStart = addDays(td, -parseD(td).getDay());
+  const doneThisWeek = new Set(S.workouts.filter((w) => w.date >= wkStart).map((w) => w.dayId));
+  const todayDow = new Date().getDay();
+  const DOW = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
   view.innerHTML = `
     <div class="seg" role="group" aria-label="Where are you training?">
       <button type="button" class="${!home ? 'on' : ''}" data-action="mode" data-v="gym">🏋️ Gym</button>
-      <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">🏠 Home (no equipment)</button>
+      <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">🏠 Home + backpack</button>
     </div>
-    <div class="card">
+    ${home ? `
+      <div class="wk-list">
+        ${[...WEEK.slice(todayDow), ...WEEK.slice(0, todayDow)].map((d) => {
+          const isToday = d.day === todayDow; const done = doneThisWeek.has(d.id);
+          const mins = estMinutes(defaultItems(d));
+          return `<button class="wk-row ${isToday ? 'today' : ''} ${done ? 'done' : ''}" data-action="plan" data-day="${d.id}" type="button">
+            <span class="wk-dow">${DOW[d.day]}</span>
+            <span class="wk-emoji">${d.emoji}</span>
+            <span class="wk-main"><b>${esc(d.name)}</b><small>${d.exercises.length} exercises · ~${mins} min</small></span>
+            <span class="wk-state">${done ? '<span class="badge">✓ Done</span>' : isToday ? '<span class="badge today">Today</span>' : ''}</span>
+            <span class="chev">›</span>
+          </button>`;
+        }).join('')}
+      </div>
+      <p class="muted small" style="margin:0 4px">Tap a day to see its exercises, swap variations, change sets, or add and remove exercises before you start. Your choices are remembered for next week.</p>`
+    : `<div class="card">
       <h2>Start a workout</h2>
       <div class="day-grid">
-        ${days.map((d, i) => `
-          <button class="day-btn ${i === nextI ? 'next' : ''}" data-action="start" data-day="${d.id}" type="button">
+        ${PROGRAM.map((d, i) => `
+          <button class="day-btn ${i === nextDayIndex(PROGRAM) ? 'next' : ''}" data-action="plan" data-day="${d.id}" type="button">
             <b>${d.name}</b>
-            <span class="muted small">${d.exercises.length} exercises${i === nextI ? ' · up next' : ''}</span>
+            <span class="muted small">${d.exercises.length} exercises${i === nextDayIndex(PROGRAM) ? ' · up next' : ''}</span>
           </button>`).join('')}
       </div>
-      <p class="muted small" style="margin:12px 0 0">${home
-        ? 'Alternate Home A and Home B, 3–4 times a week (e.g. Sun A, Mon B, Wed A, Thu B). Once you hit the top of the range on every set, the app tells you which harder variation to move to.'
-        : 'Suggested week: Upper A (Sun), Lower A (Mon), rest (Tue), Upper B (Wed), Lower B (Thu). Deload every 6th week by doing half the sets.'}</p>
-    </div>
-    ${home ? `<div class="card">
-      <h2>Exercise guide</h2>
-      <p class="muted small" style="margin-top:-4px">Tap any exercise for step-by-step instructions.</p>
-      <div class="guide-grid">${guideIds.map((id) => `
-        <button class="guide-tile" data-action="guide" data-id="${id}" type="button">
-          <img src="${HOME_EX[id].images[1]}" alt="" loading="lazy"><span>${esc(HOME_EX[id].name)}</span>
+      <p class="muted small" style="margin:12px 0 0">Suggested week: Upper A (Sun), Lower A (Mon), rest (Tue), Upper B (Wed), Lower B (Thu). Deload every 6th week by doing half the sets.</p>
+    </div>`}
+    ${home ? `<details class="card lib">
+      <summary class="row between"><h2 style="margin:0">Exercise library</h2><span class="muted small">${Object.keys(HOME_EX).length} exercises ›</span></summary>
+      <div class="guide-grid" style="margin-top:12px">${Object.values(HOME_EX).map((v) => `
+        <button class="guide-tile" data-action="guide" data-id="${v.id}" type="button">
+          <img src="${v.images[1]}" alt="" loading="lazy"><span>${esc(v.name)}</span>
         </button>`).join('')}</div>
-    </div>` : ''}
+    </details>` : ''}
     <div class="card">
       <h2>History</h2>
       ${recent.length ? `<div class="list">${recent.map((w) => {
         const sets = w.exercises.reduce((n, e) => n + e.sets.length, 0);
-        const vol = w.exercises.reduce((n, e) => n + (e.unit && e.unit !== 'kg' ? 0 : e.sets.reduce((m, s) => m + (s.w || 0) * s.r, 0)), 0);
+        const vol = w.exercises.reduce((n, e) => n + (e.unit === 'sec' ? 0 : e.sets.reduce((m, s) => m + (s.w || 0) * s.r, 0)), 0);
         return `<details class="item" style="display:block">
           <summary class="row between"><span><b>${esc(w.dayName)}</b> <span class="muted">· ${esc(fmtDate(w.date))}</span></span><span class="muted small">${sets} sets${vol ? ` · ${fmtN(vol)} kg` : ''}</span></summary>
           <div class="stack" style="margin-top:8px">
@@ -649,61 +813,19 @@ function viewTrain() {
             <button class="btn sm danger" data-action="del-workout" data-id="${w.id}" type="button">Delete workout</button>
           </div>
         </details>`;
-      }).join('')}</div>` : `<div class="empty">No workouts yet. Start with the one marked “up next”.</div>`}
+      }).join('')}</div>` : `<div class="empty">No workouts yet. Start with today's day.</div>`}
     </div>`;
 }
 
-function viewSession() {
-  const a = S.active;
-  const day = getDay(a.dayId);
-  setHeader(a.dayName, `<button class="btn sm primary" data-action="finish" type="button">Finish</button>`);
-  view.innerHTML = `
-    ${a.exercises.map((ae, i) => {
-      const ex = activeDef(i);
-      const sg = suggestion(ex);
-      const sets = ae.sets;
-      const bw = !!day.home; const sec = isSec(ex);
-      const range = ex.lo === ex.hi ? `${ex.lo}` : `${ex.lo}–${ex.hi}`;
-      const v = bw ? HOME_EX[ex.varId] : null;
-      return `<div class="card ex" data-ex="${i}">
-        <div class="ex-head">
-          <div><h3>${esc(bw ? ex.slot : ex.name)}</h3><div class="muted small">${ex.sets} × ${range} ${sec ? 'seconds' : 'reps'} · rest ${Math.round((ex.rest / 60) * 10) / 10} min${ex.note ? ` · ${esc(ex.note)}` : ''}</div></div>
-        </div>
-        ${bw ? `
-          ${ex.options.length > 1 ? `<label>Variation<select data-var="${i}">${ex.options.map((id) => `<option value="${id}" ${id === ex.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' ⬆ level up' : ''}</option>`).join('')}</select></label>` : `<div><b>${esc(v.name)}</b></div>`}
-          <button class="ex-imgs" data-action="guide" data-id="${v.id}" type="button" aria-label="How to do ${esc(v.name)}">
-            ${v.images.map((src, k) => `<img src="${src}" alt="${esc(v.name)} — ${k ? 'end' : 'start'}" loading="lazy">`).join('')}
-            <span class="how">How to ›</span>
-          </button>` : ''}
-        <div class="tip ${sg.up ? 'up' : ''}">${esc(sg.tip)}</div>
-        <div class="set-row ${bw ? 'bw' : ''} muted small"><span class="n">Set</span>${bw ? '' : '<span style="text-align:center">kg</span>'}<span style="text-align:center">${sec ? 'seconds' : 'reps'}</span><span></span></div>
-        ${sets.map((s, j) => `
-          <div class="set-row ${bw ? 'bw' : ''}">
-            <span class="n">${j + 1}</span>
-            ${bw ? '' : `<input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(s.w)}" data-ex="${i}" data-set="${j}" data-field="w" aria-label="${esc(ex.name)} set ${j + 1} weight in kg">`}
-            <input type="number" inputmode="numeric" step="1" min="0" value="${esc(s.r)}" placeholder="${ex.hi}" data-ex="${i}" data-set="${j}" data-field="r" aria-label="${esc(ex.name)} set ${j + 1} ${sec ? 'seconds' : 'reps'}">
-            <button class="check ${s.done ? 'done' : ''}" data-action="set-done" data-ex="${i}" data-set="${j}" aria-label="Mark set ${j + 1} done" type="button">✓</button>
-          </div>`).join('')}
-        <div class="row">
-          <button class="btn sm" data-action="add-set" data-ex="${i}" type="button">+ Set</button>
-          ${sets.length > 1 ? `<button class="btn sm ghost" data-action="rm-set" data-ex="${i}" type="button">− Set</button>` : ''}
-          ${sec ? `<button class="btn sm" data-action="hold-timer" data-ex="${i}" data-secs="${ex.lo}" type="button">⏱ ${ex.lo}s timer</button>` : ''}
-        </div>
-      </div>`;
-    }).join('')}
-    <div class="grid2">
-      <button class="btn danger" data-action="cancel-workout" type="button">Discard</button>
-      <button class="btn primary" data-action="finish" type="button">Finish & save</button>
-    </div>`;
-}
+const viewSession = () => renderGuided();
 
 function finishWorkout() {
   const a = S.active;
   const exercises = a.exercises
-    .map((e) => ({ name: e.name, unit: e.unit || 'kg', ...(e.varId ? { varId: e.varId } : {}), sets: e.sets.filter((s) => num(s.r) > 0).map((s) => ({ w: num(s.w) || 0, r: num(s.r) })) }))
+    .map((e) => ({ name: e.name, unit: e.unit || 'kg', ...(e.varId ? { varId: e.varId } : {}), sets: e.sets.filter((s) => s.done || num(s.r) > 0).filter((s) => num(s.r) > 0).map((s) => ({ w: num(s.w) || 0, r: num(s.r) })) }))
     .filter((e) => e.sets.length);
   if (!exercises.length) {
-    return confirmSheet('No reps logged. Discard this workout?', 'Discard', () => { S.active = null; save(); viewTrain(); });
+    return confirmSheet('No sets logged. Discard this workout?', 'Discard', () => { S.active = null; save(); viewTrain(); });
   }
   S.workouts.push({ id: uid(), date: a.date, dayId: a.dayId, dayName: a.dayName, exercises });
   S.active = null; save(); stopRest(); toast('Workout saved 💪'); viewTrain();
@@ -801,7 +923,7 @@ function holdHTML(a, def) {
 
 function renderWork(el) {
   const a = S.active; const i = a.pos.ex, j = a.pos.set;
-  const def = activeDef(i); const bw = !!getDay(a.dayId).home; const sec = isSec(def);
+  const def = activeDef(i); const bw = !!def.home; const sec = isSec(def);
   const sets = a.exercises[i].sets; const sg = suggestion(def);
   const imgs = bw ? HOME_EX[def.varId].images : null;
   const nx = nextPos(a);
@@ -818,7 +940,7 @@ function renderWork(el) {
         ${bw && def.options.length > 1 ? `<label class="g-var"><span>Change${sg.next ? ' ⬆' : ''}</span><select data-gvar="${i}" aria-label="Change variation">${def.options.map((id) => `<option value="${id}" ${id === def.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' ⬆ level up' : ''}</option>`).join('')}</select></label>` : ''}
       </div>
       ${sec ? holdHTML(a, def) : `
-        ${!bw ? `<div class="g-weight"><button data-g="w" data-d="-${step}" type="button" aria-label="Less weight">−</button><div><b class="num" id="g-w">${a.draft.w === '' ? '—' : a.draft.w}</b> kg</div><button data-g="w" data-d="${step}" type="button" aria-label="More weight">+</button></div>` : ''}
+        ${!bw || def.load ? `<div class="g-weight"><button data-g="w" data-d="-${step}" type="button" aria-label="Less weight">−</button><div><b class="num" id="g-w">${a.draft.w === '' ? '—' : a.draft.w}</b> kg</div><button data-g="w" data-d="${step}" type="button" aria-label="More weight">+</button></div>` : ''}
         <div class="g-counter">
           <button data-g="r" data-d="-1" type="button" aria-label="One less rep">−</button>
           <div class="g-big num" id="g-r">${a.draft.r}</div>
@@ -848,7 +970,7 @@ function startHoldTick(def) {
 
 function renderRest(el) {
   const a = S.active; const nd = activeDef(a.pos.ex);
-  const img = getDay(a.dayId).home ? HOME_EX[nd.varId].images[0] : null;
+  const img = nd.home ? HOME_EX[nd.varId].images[0] : null;
   el.innerHTML = `${gHeader(a)}
     <div class="g-body g-rest">
       <div class="eyebrow">Rest</div>
@@ -982,7 +1104,7 @@ $('#guided').addEventListener('click', (e) => {
 $('#guided').addEventListener('change', (e) => {
   const sel = e.target.closest('select[data-gvar]'); if (!sel || !S.active) return;
   const i = +sel.dataset.gvar; const def = activeDef(i); const ae = S.active.exercises[i];
-  ae.varId = sel.value; ae.name = HOME_EX[sel.value].name; S.homeChoice[def.key] = sel.value;
+  ae.varId = sel.value; ae.name = HOME_EX[sel.value].name; ae.unit = HOME_EX[sel.value].unit; S.homeChoice[def.key] = sel.value;
   S.active.draft = null; save(); renderGuided();
 });
 
@@ -1239,7 +1361,8 @@ document.addEventListener('click', (e) => {
     case 'add-set': { const sets = S.active.exercises[+el.dataset.ex].sets; const last = sets[sets.length - 1]; sets.push({ w: last?.w ?? '', r: '', done: false }); save(); viewSession(); break; }
     case 'rm-set': { const sets = S.active.exercises[+el.dataset.ex].sets; if (sets.length > 1) sets.pop(); save(); viewSession(); break; }
     case 'finish': finishWorkout(); break;
-    case 'mode': S.trainMode = el.dataset.v; save(); viewTrain(); break;
+    case 'mode': S.trainMode = el.dataset.v; plan = null; save(); viewTrain(); break;
+    case 'plan': openPlan(el.dataset.day); break;
     case 'guide': guideSheet(el.dataset.id); break;
     case 'hold-timer': startRest(Number(el.dataset.secs), 'Hold'); break;
     case 'cancel-workout': confirmSheet('Discard this workout?', 'Discard', () => { S.active = null; save(); stopRest(); viewTrain(); }); break;
@@ -1293,7 +1416,7 @@ function playWelcome() {
   if (!S.profile.set) sub = "Let's set up your targets";
   else if (S.active) sub = `Your ${S.active.dayName} workout is waiting`;
   else {
-    const days = S.trainMode === 'home' ? HOME_PROGRAM : PROGRAM;
+    const days = S.trainMode === 'home' ? WEEK : PROGRAM;
     const trained = S.workouts.some((x) => x.date === today());
     sub = trained ? 'Great work today. Now eat up 🍛' : `Up next: ${days[nextDayIndex(days)].name} 💪`;
   }
