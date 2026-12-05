@@ -475,3 +475,15 @@ body.on-home .glow { opacity: 1; }
 .p-start-space { height: 70px; }
 .p-start { position: fixed; left: 0; right: 0; bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); z-index: 9; padding: 10px 16px; background: linear-gradient(transparent, rgba(0,0,0,.9) 35%); }
 .p-start .btn { max-width: 608px; margin: 0 auto; display: block; min-height: 56px; border-radius: 16px; font-size: 17px; }
+
+/* ---------- Line icons (replacing emoji) ---------- */
+.ico { width: 22px; height: 22px; display: inline-block; vertical-align: middle; }
+.icon-btn .ico { width: 20px; height: 20px; color: var(--text-secondary); }
+.wk-row { grid-template-columns: 48px 1fr auto 14px; }
+.badge-tile .b-ico { filter: none !important; font-size: 0; height: 30px; display: grid; place-items: center; }
+.badge-tile .b-ico .ico { width: 28px; height: 28px; color: var(--surface-3); }
+.badge-tile.earned .b-ico .ico { color: #f2a600; }
+.streak .flame { filter: none !important; font-size: 0; }
+.streak .flame .ico { width: 26px; height: 26px; color: var(--surface-3); }
+.streak.lit .flame .ico { color: #ff7a2e; fill: rgba(255,122,46,.25); }
+.streak b { margin-left: 4px; }

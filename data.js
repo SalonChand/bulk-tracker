@@ -116,68 +116,68 @@ export const HOME_PROGRAM = [
   },
 ];
 
-// 7-day home split (bodyweight + backpack/water bottles). day = JS weekday (0 = Sunday).
+// 7-day home split, bodyweight only (floor, a chair, a table, a wall). day = JS weekday (0 = Sunday).
 // W(key, slot, options easiest->hardest, default, sets, lo, hi, unit, rest, note)
 const W = (key, slot, options, def, sets, lo, hi, unit = 'reps', rest = 75, note = '') => ({ key, slot, options, def, sets, lo, hi, unit, rest, note });
 const PUSH = ['Incline_Push-Up', 'Pushups', 'Push-Ups_With_Feet_Elevated', 'Plyo_Push-up', 'Single-Arm_Push-Up'];
-const SQUAT = ['Bodyweight_Squat', 'Goblet_Squat', 'Freehand_Jump_Squat'];
+const SQUAT = ['Bodyweight_Squat', 'Freehand_Jump_Squat'];
+const PIKE = ['Push-Ups_With_Feet_Elevated', 'Handstand_Push-Ups'];
 
 export const WEEK = [
-  { id: 'wk-sun', day: 0, name: 'Chest day', short: 'Chest', emoji: '💪', home: true, exercises: [
+  { id: 'wk-sun', day: 0, name: 'Chest day', short: 'Chest', home: true, exercises: [
     W('sun-push', 'Push-ups', PUSH, 'Pushups', 4, 8, 20, 'reps', 90),
     W('sun-wide', 'Wide push-ups', ['Push-Up_Wide', 'Clock_Push-Up'], 'Push-Up_Wide', 3, 8, 20, 'reps', 90),
     W('sun-decline', 'Decline push-ups', ['Push-Ups_With_Feet_Elevated', 'Plyo_Push-up'], 'Push-Ups_With_Feet_Elevated', 3, 6, 15, 'reps', 90),
     W('sun-close', 'Close push-ups', ['Incline_Push-Up_Close-Grip', 'Push-Ups_-_Close_Triceps_Position'], 'Push-Ups_-_Close_Triceps_Position', 3, 8, 15, 'reps', 75),
     W('sun-squeeze', 'Chest squeeze', ['Isometric_Chest_Squeezes'], 'Isometric_Chest_Squeezes', 2, 20, 40, 'sec', 45, 'Press palms together hard'),
-    W('sun-psp', 'Push-up to side plank', ['Push_Up_to_Side_Plank'], 'Push_Up_to_Side_Plank', 2, 6, 12, 'reps', 60),
+    W('sun-wipers', 'Isometric wipers', ['Isometric_Wipers'], 'Isometric_Wipers', 2, 8, 16, 'reps', 60),
   ] },
-  { id: 'wk-mon', day: 1, name: 'Arms day', short: 'Arms', emoji: '🦾', home: true, exercises: [
-    W('mon-curl', 'Biceps curl', ['Dumbbell_Bicep_Curl', 'Dumbbell_Alternate_Bicep_Curl'], 'Dumbbell_Bicep_Curl', 4, 10, 15, 'reps', 75),
-    W('mon-hammer', 'Hammer curl', ['Hammer_Curls', 'Alternate_Hammer_Curl'], 'Hammer_Curls', 3, 10, 15, 'reps', 60),
-    W('mon-conc', 'Concentration curl', ['Concentration_Curls'], 'Concentration_Curls', 2, 10, 15, 'reps', 60, 'Each arm'),
-    W('mon-dips', 'Chair dips', ['Bench_Dips'], 'Bench_Dips', 3, 8, 20, 'reps', 75),
-    W('mon-diamond', 'Diamond push-ups', ['Incline_Push-Up_Close-Grip', 'Push-Ups_-_Close_Triceps_Position', 'Body_Tricep_Press'], 'Push-Ups_-_Close_Triceps_Position', 3, 8, 15, 'reps', 75),
-    W('mon-ext', 'Overhead extension', ['Standing_Towel_Triceps_Extension', 'Standing_Dumbbell_Triceps_Extension'], 'Standing_Dumbbell_Triceps_Extension', 3, 10, 15, 'reps', 60),
-    W('mon-row', 'Table row', ['Inverted_Row', 'Chin-Up'], 'Inverted_Row', 3, 6, 12, 'reps', 90, 'Biceps + back'),
+  { id: 'wk-mon', day: 1, name: 'Arms day', short: 'Arms', home: true, exercises: [
+    W('mon-row', 'Table row (biceps)', ['Inverted_Row'], 'Inverted_Row', 4, 6, 15, 'reps', 90, 'Palms facing you to hit the biceps'),
+    W('mon-dips', 'Chair dips', ['Bench_Dips'], 'Bench_Dips', 4, 8, 20, 'reps', 75),
+    W('mon-diamond', 'Diamond push-ups', ['Incline_Push-Up_Close-Grip', 'Push-Ups_-_Close_Triceps_Position'], 'Push-Ups_-_Close_Triceps_Position', 3, 8, 15, 'reps', 75),
+    W('mon-press', 'Triceps press', ['Body_Tricep_Press'], 'Body_Tricep_Press', 3, 8, 15, 'reps', 75),
+    W('mon-bodyup', 'Body-up', ['Body-Up'], 'Body-Up', 3, 6, 12, 'reps', 75, 'From forearm plank, push up onto your hands'),
   ] },
-  { id: 'wk-tue', day: 2, name: 'Abs day', short: 'Abs', emoji: '🔥', home: true, exercises: [
+  { id: 'wk-tue', day: 2, name: 'Abs day', short: 'Abs', home: true, exercises: [
     W('tue-situp', 'Sit-ups', ['Crunches', '3_4_Sit-Up', 'Sit-Up', 'Jackknife_Sit-Up', 'Frog_Sit-Ups'], 'Sit-Up', 3, 12, 20, 'reps', 60),
     W('tue-rev', 'Reverse crunch', ['Reverse_Crunch', 'Tuck_Crunch', 'Bottoms_Up'], 'Reverse_Crunch', 3, 10, 20, 'reps', 60),
     W('tue-bike', 'Bicycle crunch', ['Cross-Body_Crunch', 'Air_Bike', 'Elbow_to_Knee'], 'Air_Bike', 3, 20, 40, 'reps', 60, 'Each side counts'),
-    W('tue-twist', 'Russian twist', ['Russian_Twist'], 'Russian_Twist', 3, 20, 40, 'reps', 60, 'Hold a backpack to go harder'),
+    W('tue-twist', 'Russian twist', ['Russian_Twist'], 'Russian_Twist', 3, 20, 40, 'reps', 60, 'Lift your feet to make it harder'),
     W('tue-heel', 'Heel touches', ['Alternate_Heel_Touchers'], 'Alternate_Heel_Touchers', 2, 20, 40, 'reps', 45),
     W('tue-plank', 'Plank', ['Plank'], 'Plank', 3, 30, 60, 'sec', 60),
     W('tue-side', 'Side plank', ['Side_Bridge', 'Push_Up_to_Side_Plank'], 'Side_Bridge', 2, 20, 45, 'sec', 45, 'Each side; log the weaker one'),
-    W('tue-bug', 'Dead bug', ['Dead_Bug'], 'Dead_Bug', 2, 10, 20, 'reps', 45),
+    W('tue-bug', 'Dead bug', ['Dead_Bug', 'Spider_Crawl'], 'Dead_Bug', 2, 10, 20, 'reps', 45),
   ] },
-  { id: 'wk-wed', day: 3, name: 'Shoulder day', short: 'Shoulders', emoji: '🏔️', home: true, exercises: [
-    W('wed-press', 'Overhead press', ['Dumbbell_Shoulder_Press', 'Standing_Dumbbell_Press', 'Handstand_Push-Ups'], 'Dumbbell_Shoulder_Press', 4, 8, 15, 'reps', 90),
-    W('wed-lat', 'Lateral raise', ['Side_Lateral_Raise'], 'Side_Lateral_Raise', 4, 12, 20, 'reps', 60),
-    W('wed-front', 'Front raise', ['Front_Dumbbell_Raise'], 'Front_Dumbbell_Raise', 3, 10, 15, 'reps', 60),
-    W('wed-rear', 'Rear-delt fly', ['Reverse_Flyes', 'Seated_Bent-Over_Rear_Delt_Raise'], 'Reverse_Flyes', 3, 12, 20, 'reps', 60),
-    W('wed-circles', 'Arm circles', ['Arm_Circles'], 'Arm_Circles', 2, 30, 60, 'sec', 45, 'Small fast circles, both directions'),
+  { id: 'wk-wed', day: 3, name: 'Shoulder day', short: 'Shoulders', home: true, exercises: [
+    W('wed-pike', 'Shoulder push-ups', PIKE, 'Push-Ups_With_Feet_Elevated', 4, 6, 15, 'reps', 90, 'Hips high, head toward the floor'),
+    W('wed-drill', 'Kneeling arm drill', ['Kneeling_Arm_Drill'], 'Kneeling_Arm_Drill', 3, 20, 40, 'reps', 60),
+    W('wed-wipers', 'Isometric wipers', ['Isometric_Wipers'], 'Isometric_Wipers', 3, 8, 16, 'reps', 60),
+    W('wed-psp', 'Push-up to side plank', ['Push_Up_to_Side_Plank'], 'Push_Up_to_Side_Plank', 3, 6, 12, 'reps', 60),
+    W('wed-circles', 'Arm circles', ['Arm_Circles'], 'Arm_Circles', 3, 30, 60, 'sec', 45, 'Small fast circles, both directions'),
+    W('wed-plank', 'Plank', ['Plank'], 'Plank', 2, 30, 60, 'sec', 45),
   ] },
-  { id: 'wk-thu', day: 4, name: 'Leg day', short: 'Legs', emoji: '🦵', home: true, exercises: [
-    W('thu-squat', 'Squats', SQUAT, 'Bodyweight_Squat', 4, 12, 25, 'reps', 90),
-    W('thu-lunge', 'Lunges', ['Bodyweight_Walking_Lunge', 'Dumbbell_Lunges'], 'Bodyweight_Walking_Lunge', 3, 10, 20, 'reps', 75, 'Each leg counts'),
+  { id: 'wk-thu', day: 4, name: 'Leg day', short: 'Legs', home: true, exercises: [
+    W('thu-squat', 'Squats', SQUAT, 'Bodyweight_Squat', 4, 15, 30, 'reps', 90),
+    W('thu-lunge', 'Lunges', ['Bodyweight_Walking_Lunge'], 'Bodyweight_Walking_Lunge', 3, 10, 20, 'reps', 75, 'Each leg counts'),
     W('thu-split', 'Split squat', ['Split_Squats'], 'Split_Squats', 3, 8, 15, 'reps', 75, 'Each leg'),
-    W('thu-step', 'Step-ups', ['Step-up_with_Knee_Raise', 'Dumbbell_Step_Ups'], 'Step-up_with_Knee_Raise', 3, 10, 15, 'reps', 75, 'Each leg'),
-    W('thu-calf', 'Calf raise', ['Standing_Dumbbell_Calf_Raise', 'Calf_Raise_On_A_Dumbbell'], 'Standing_Dumbbell_Calf_Raise', 4, 15, 25, 'reps', 45),
+    W('thu-step', 'Step-ups', ['Step-up_with_Knee_Raise'], 'Step-up_with_Knee_Raise', 3, 10, 15, 'reps', 75, 'Each leg'),
+    W('thu-star', 'Star jumps', ['Star_Jump'], 'Star_Jump', 3, 15, 30, 'reps', 60),
     W('thu-ham', 'Hamstring raise', ['Floor_Glute-Ham_Raise'], 'Floor_Glute-Ham_Raise', 3, 6, 12, 'reps', 90),
   ] },
-  { id: 'wk-fri', day: 5, name: 'Glute day', short: 'Glutes', emoji: '🍑', home: true, exercises: [
+  { id: 'wk-fri', day: 5, name: 'Glute day', short: 'Glutes', home: true, exercises: [
     W('fri-bridge', 'Glute bridge', ['Butt_Lift_Bridge', 'Single_Leg_Glute_Bridge'], 'Butt_Lift_Bridge', 4, 12, 25, 'reps', 75, 'Squeeze 1 s at the top'),
     W('fri-kick', 'Glute kickback', ['Glute_Kickback'], 'Glute_Kickback', 3, 12, 20, 'reps', 60, 'Each leg'),
     W('fri-lift', 'Leg lift', ['Leg_Lift'], 'Leg_Lift', 3, 12, 20, 'reps', 60, 'Each leg'),
-    W('fri-rlunge', 'Reverse lunge', ['Bodyweight_Walking_Lunge', 'Dumbbell_Rear_Lunge'], 'Dumbbell_Rear_Lunge', 3, 10, 15, 'reps', 75, 'Each leg'),
+    W('fri-lunge', 'Lunges', ['Bodyweight_Walking_Lunge', 'Split_Squats'], 'Bodyweight_Walking_Lunge', 3, 10, 15, 'reps', 75, 'Step back, each leg'),
     W('fri-super', 'Superman', ['Superman'], 'Superman', 3, 10, 15, 'reps', 45),
     W('fri-flutter', 'Flutter kicks', ['Flutter_Kicks'], 'Flutter_Kicks', 2, 20, 40, 'reps', 45, 'Each leg counts'),
   ] },
-  { id: 'wk-sat', day: 6, name: 'Full body', short: 'Full body', emoji: '⚡', home: true, exercises: [
+  { id: 'wk-sat', day: 6, name: 'Full body', short: 'Full body', home: true, exercises: [
     W('sat-push', 'Push-ups', PUSH, 'Pushups', 3, 8, 20, 'reps', 75),
-    W('sat-squat', 'Squats', SQUAT, 'Bodyweight_Squat', 3, 12, 25, 'reps', 75),
-    W('sat-row', 'Backpack row', ['Bent_Over_Two-Dumbbell_Row', 'One-Arm_Dumbbell_Row', 'Inverted_Row'], 'Bent_Over_Two-Dumbbell_Row', 3, 10, 15, 'reps', 75),
-    W('sat-press', 'Overhead press', ['Dumbbell_Shoulder_Press', 'Standing_Dumbbell_Press', 'Handstand_Push-Ups'], 'Dumbbell_Shoulder_Press', 3, 8, 15, 'reps', 75),
+    W('sat-squat', 'Squats', SQUAT, 'Bodyweight_Squat', 3, 15, 30, 'reps', 75),
+    W('sat-row', 'Table row', ['Inverted_Row'], 'Inverted_Row', 3, 6, 15, 'reps', 75),
+    W('sat-pike', 'Shoulder push-ups', PIKE, 'Push-Ups_With_Feet_Elevated', 3, 6, 15, 'reps', 75),
     W('sat-bridge', 'Glute bridge', ['Butt_Lift_Bridge', 'Single_Leg_Glute_Bridge'], 'Butt_Lift_Bridge', 3, 12, 25, 'reps', 60),
     W('sat-plank', 'Plank', ['Plank'], 'Plank', 3, 30, 60, 'sec', 60),
     W('sat-climb', 'Mountain climbers', ['Mountain_Climbers'], 'Mountain_Climbers', 3, 20, 40, 'reps', 60, 'Each leg counts'),

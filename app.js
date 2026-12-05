@@ -119,11 +119,24 @@ const QI = {
   weight: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8.5 10a4 4 0 0 1 7 0M12 10l1.5-2"/>',
   dumbbell: '<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>',
 };
+const ICON = (paths, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const I = {
+  medal: '<circle cx="12" cy="15" r="6"/><path d="M8.5 9.5 6 3h4l2 4 2-4h4l-2.5 6.5"/><path d="M12 12.5v5"/>',
+  dumbbell: '<path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
+  flame: '<path d="M12 2c1 4-3 5.5-3 9.5a3 3 0 0 0 6 0c0-1.2-.5-2.2-1-3 2.5 1.3 4 4 4 6.5A6 6 0 0 1 6 15c0-6 5.5-8 6-13z"/>',
+  bowl: '<path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M8 7c0-1.5 1-1.5 1-3M15 7c0-1.5 1-1.5 1-3"/>',
+  scale: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8.5 10a4 4 0 0 1 7 0M12 10l1.5-2"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  num: (t) => `<text x="12" y="16" text-anchor="middle" font-size="10" font-weight="800" fill="currentColor" stroke="none" font-family="-apple-system,system-ui,sans-serif">${t}</text><rect x="2.5" y="5" width="19" height="14" rx="4"/>`,
+};
 const SHARE_ICON = '<svg class="share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 11v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8"/></svg>';
 
 const QUOTES = [
   'Small sets, big results.', 'Eat. Train. Sleep. Repeat.', 'One more rep than last time.',
-  'Consistency beats intensity.', 'Strong is built, not born.', 'Dal bhat power, 24 hour. 🍛',
+  'Consistency beats intensity.', 'Strong is built, not born.', 'Dal bhat power, 24 hour.',
   'Progress, not perfection.', 'Show up. That\'s half the work.', 'Your future self is watching.',
   'Slow gains are still gains.', 'Fuel the work, then do the work.', 'The plank doesn\'t hold itself.',
   'Discipline is choosing what you want most.', 'Every rep is a vote for who you want to be.',
@@ -181,16 +194,16 @@ function progressStats() {
   const nowAvg = windowAvg(td, 7, 1);
   const gained = firstAvg != null && nowAvg != null ? nowAvg - firstAvg : 0;
   const badges = [
-    { id: 'first', icon: '🥇', name: 'First workout', have: S.workouts.length, need: 1 },
-    { id: 'w10', icon: '🏋️', name: '10 workouts', have: S.workouts.length, need: 10 },
-    { id: 'push100', icon: '💪', name: '100 push-ups', have: pushReps, need: 100 },
-    { id: 'plank60', icon: '🧱', name: 'Plank Pro (60 s)', have: bestPlank, need: 60 },
-    { id: 'streak7', icon: '🔥', name: '7-day streak', have: st.best, need: 7 },
-    { id: 'protein7', icon: '🍗', name: 'Protein week', have: proteinDays, need: 7 },
-    { id: 'scale14', icon: '⚖️', name: '14 weigh-ins', have: wDates.length, need: 14 },
-    { id: 'gain1', icon: '📈', name: '+1 kg gained', have: Math.max(0, r1(gained)), need: 1 },
-    { id: 'perfect', icon: '⭐', name: 'Perfect day', have: perfectDays, need: 1 },
-    { id: 'push500', icon: '🦾', name: '500 push-ups', have: pushReps, need: 500 },
+    { id: 'first', icon: I.medal, name: 'First workout', have: S.workouts.length, need: 1 },
+    { id: 'w10', icon: I.dumbbell, name: '10 workouts', have: S.workouts.length, need: 10 },
+    { id: 'push100', icon: I.num('100'), name: '100 push-ups', have: pushReps, need: 100 },
+    { id: 'plank60', icon: I.timer, name: 'Plank Pro (60 s)', have: bestPlank, need: 60 },
+    { id: 'streak7', icon: I.flame, name: '7-day streak', have: st.best, need: 7 },
+    { id: 'protein7', icon: I.bowl, name: 'Protein week', have: proteinDays, need: 7 },
+    { id: 'scale14', icon: I.scale, name: '14 weigh-ins', have: wDates.length, need: 14 },
+    { id: 'gain1', icon: I.trend, name: '+1 kg gained', have: Math.max(0, r1(gained)), need: 1 },
+    { id: 'perfect', icon: I.star, name: 'Perfect day', have: perfectDays, need: 1 },
+    { id: 'push500', icon: I.num('500'), name: '500 push-ups', have: pushReps, need: 500 },
   ].map((b) => ({ ...b, earned: b.have >= b.need }));
   return { xp, level, badges, streak: st };
 }
@@ -286,10 +299,10 @@ function viewHome() {
 
   const heroBg = firstVar ? `style="--hero:url('${firstVar.images[1]}')"` : '';
   const heroBtn = S.active
-    ? `<button class="btn go block hero-btn" data-action="goto" data-tab="train" type="button">▶ Resume ${esc(S.active.dayName)}</button>`
+    ? `<button class="btn go block hero-btn" data-action="goto" data-tab="train" type="button">Resume ${esc(S.active.dayName)}</button>`
     : m.train
       ? `<button class="btn block hero-btn ghost-light" data-action="plan" data-day="${nd.id}" type="button">✓ Trained today · go again</button>`
-      : `<button class="btn go block hero-btn" data-action="plan" data-day="${nd.id}" type="button">▶ Start workout</button>`;
+      : `<button class="btn go block hero-btn" data-action="plan" data-day="${nd.id}" type="button">Start workout</button>`;
 
   const mRow = (ok, label, right, tabName, extra = '') => `
     <button class="m-row ${ok ? 'ok' : ''}" data-action="goto" data-tab="${tabName}" type="button">
@@ -313,7 +326,7 @@ function viewHome() {
       ${firstVar ? '' : `<svg class="hero-ico" viewBox="0 0 24 24">${QI.dumbbell}</svg>`}
       <div class="hero-content">
         <div class="hero-day">DAY ${dayNo} OF YOUR BULK</div>
-        <div class="hero-title">${S.active ? '▶' : home ? nd.emoji : '🏋️'} ${esc(S.active ? S.active.dayName : nd.name)}</div>
+        <div class="hero-title">${esc(S.active ? S.active.dayName : nd.name)}</div>
         <div class="hero-meta">${nd.exercises.length} exercises · ~${estMin} min${firstVar ? ` · starts with ${esc(firstVar.name)}` : ''}</div>
         ${heroBtn}
       </div>
@@ -321,7 +334,7 @@ function viewHome() {
 
     <div class="card missions">
       <div class="row between" style="margin-bottom:6px">
-        <div class="streak ${ps.streak.current ? 'lit' : ''}"><span class="flame">🔥</span><b class="num">${ps.streak.current}</b><span>day streak</span></div>
+        <div class="streak ${ps.streak.current ? 'lit' : ''}"><span class="flame">${ICON(I.flame)}</span><b class="num">${ps.streak.current}</b><span>day streak</span></div>
         <span class="muted small">${done}/3 today</span>
       </div>
       ${mRow(m.train, 'Train', m.train ? 'Done' : `${esc(nd.name)} ›`, 'train')}
@@ -353,9 +366,9 @@ function viewHome() {
       <div class="row between muted small"><span><span data-count="${ps.xp}">0</span> XP</span><span>${fmtN(lvlTo - ps.xp)} XP to Level ${ps.level + 1}</span></div>
       <div class="badges">${ps.badges.map((b) => `
         <button class="badge-tile ${b.earned ? 'earned' : ''}" data-badge="${b.id}" type="button" aria-label="${esc(b.name)}${b.earned ? ' earned' : ' locked'}">
-          <span class="b-ico">${b.icon}</span><span class="b-name">${esc(b.name)}</span>
+          <span class="b-ico">${ICON(b.icon)}</span><span class="b-name">${esc(b.name)}</span>
         </button>`).join('')}</div>
-      ${nextBadge ? `<div class="next-badge"><span>Next: ${nextBadge.icon} ${esc(nextBadge.name)}</span><span class="num">${fmtN(Math.min(nextBadge.have, nextBadge.need))}/${fmtN(nextBadge.need)}</span></div>` : '<div class="next-badge">All badges earned. Legend status. 🏆</div>'}
+      ${nextBadge ? `<div class="next-badge"><span>Next: ${esc(nextBadge.name)}</span><span class="num">${fmtN(Math.min(nextBadge.have, nextBadge.need))}/${fmtN(nextBadge.need)}</span></div>` : '<div class="next-badge">All badges earned. Legend status.</div>'}
     </div>
 
     <div class="quick">
@@ -375,9 +388,9 @@ function viewHome() {
   animateHome();
   view.querySelectorAll('[data-badge]').forEach((btn) => btn.addEventListener('click', () => {
     const b = ps.badges.find((x) => x.id === btn.dataset.badge);
-    toast(b.earned ? `${b.icon} ${b.name}: earned!` : `${b.icon} ${b.name}: ${fmtN(Math.min(b.have, b.need))}/${fmtN(b.need)}`);
+    toast(b.earned ? `${b.name}: earned!` : `${b.name}: ${fmtN(Math.min(b.have, b.need))}/${fmtN(b.need)}`);
   }));
-  if (done === 3 && S.confettiDay !== td) { S.confettiDay = td; save(); setTimeout(() => { confetti(); toast('All 3 missions done! 🎉'); }, 500); }
+  if (done === 3 && S.confettiDay !== td) { S.confettiDay = td; save(); setTimeout(() => { confetti(); toast('All 3 missions done!'); }, 500); }
 }
 
 /* ======================================================================
@@ -453,7 +466,7 @@ function viewFood() {
         <div class="item">
           <div class="grow"><div class="name">${esc(it.name)} ${it.qty !== 1 ? `<span class="muted">× ${it.qty}</span>` : ''}</div>
           <div class="muted small">${fmtN(it.kcal * it.qty)} kcal · P ${r1(it.p * it.qty)} · C ${r1(it.c * it.qty)} · F ${r1(it.f * it.qty)}</div></div>
-          <button class="icon-btn" aria-label="Remove ${esc(it.name)}" data-action="del-log" data-uid="${it.uid}" type="button">🗑</button>
+          <button class="icon-btn" aria-label="Remove ${esc(it.name)}" data-action="del-log" data-uid="${it.uid}" type="button">${ICON(I.trash)}</button>
         </div>`).join('')}</div>` : `<div class="empty">Nothing logged yet. Add foods below.</div>`}
     </div>
 
@@ -526,7 +539,7 @@ const todayWeek = () => WEEK.find((d) => d.day === new Date().getDay());
 
 // Resolve a home slot + chosen variation into an exercise definition.
 function homeDef(slot, varId) {
-  const v = HOME_EX[varId] && slot.options.includes(varId) ? HOME_EX[varId] : HOME_EX[slot.def];
+  const v = (HOME_EX[varId] && slot.options.includes(varId) ? HOME_EX[varId] : HOME_EX[slot.def]) || HOME_EX[slot.options.find((o) => HOME_EX[o])] || HOME_EX.Pushups;
   return { ...slot, name: v.name, varId: v.id, unit: v.unit, load: v.load, inc: v.load ? 1 : 0, equip: v.equip, home: true };
 }
 // Each exercise in a workout carries its own definition, so custom plans (added/removed exercises) work.
@@ -609,7 +622,7 @@ function openPlan(dayId) {
   if (pref?.length) {
     // Re-apply saved choices onto the current program, keep any extra exercises you added
     items = items.map((it) => { const p = pref.find((x) => x.key === it.def.key); return p ? { ...it, sets: p.sets, on: p.on, varId: it.def.home && it.def.options.includes(p.varId) ? p.varId : it.varId } : it; });
-    pref.filter((p) => p.extra).forEach((p) => items.push({ def: p.def, varId: p.varId, sets: p.sets, on: p.on, extra: true }));
+    pref.filter((p) => p.extra && (!p.def.home || HOME_EX[p.varId])).forEach((p) => items.push({ def: p.def, varId: p.varId, sets: p.sets, on: p.on, extra: true }));
   }
   plan = { dayId, items };
   tab = 'train'; syncTabbar(); window.scrollTo(0, 0); viewTrain();
@@ -621,7 +634,7 @@ function viewPlanScreen() {
   const day = getDay(plan.dayId);
   const onItems = plan.items.filter((it) => it.on);
   const totalSets = onItems.reduce((n, it) => n + it.sets, 0);
-  setHeader(day.home && day.short ? `${day.emoji} ${day.name}` : day.name, '', day.home && day.day != null ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day.day] : 'Workout options');
+  setHeader(day.name, '', day.home && day.day != null ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day.day] : 'Workout options');
   const needsBag = onItems.some((it) => itemDef(it).load);
   view.innerHTML = `
     <button class="back-link" data-p="back" type="button">‹ All workouts</button>
@@ -630,7 +643,6 @@ function viewPlanScreen() {
       <div><b class="num">${totalSets}</b><span>sets</span></div>
       <div><b class="num">~${estMinutes(onItems)}</b><span>minutes</span></div>
     </div>
-    ${needsBag ? '<div class="tip">🎒 You\'ll need a backpack loaded with books or water bottles. Weigh it once on your scale so you can log the kg.</div>' : ''}
     <div class="p-list">
       ${plan.items.map((it, i) => {
         const d = itemDef(it); const v = d.home ? HOME_EX[d.varId] : null;
@@ -655,7 +667,7 @@ function viewPlanScreen() {
     <button class="btn block" data-p="add" type="button">+ Add exercise</button>
     ${S.dayPrefs?.[plan.dayId] ? '<button class="g-skip" data-p="reset" type="button">Reset this day to default</button>' : ''}
     <div class="p-start-space"></div>
-    <div class="p-start"><button class="btn go block" data-p="start" type="button" ${onItems.length ? '' : 'disabled'}>▶ Start · ${onItems.length} exercises · ~${estMinutes(onItems)} min</button></div>`;
+    <div class="p-start"><button class="btn go block" data-p="start" type="button" ${onItems.length ? '' : 'disabled'}>Start · ${onItems.length} exercises · ~${estMinutes(onItems)} min</button></div>`;
 }
 
 function libraryIds(dayIsHome) {
@@ -746,7 +758,6 @@ function guideSheet(varId) {
     <div class="row between"><h3>${esc(v.name)}</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
     <div class="ex-imgs big">${v.images.map((src, k) => `<figure><img src="${src}" alt="${esc(v.name)}: ${k ? 'end' : 'start'} position"><figcaption>${k ? 'End' : 'Start'}</figcaption></figure>`).join('')}</div>
     <div class="muted small">Level: ${esc(v.level)} · Works: ${esc(v.muscles.join(', '))}${v.equip ? ` · Needs: ${esc(v.equip)}` : ''}</div>
-    ${v.load ? '<div class="tip">🎒 The photo shows dumbbells. Use a loaded backpack or two filled water bottles instead.</div>' : ''}
     <ol class="steps">${v.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     <div class="muted small">Images and instructions: free-exercise-db (public domain).</div>`);
 }
@@ -765,8 +776,8 @@ function viewTrain() {
 
   view.innerHTML = `
     <div class="seg" role="group" aria-label="Where are you training?">
-      <button type="button" class="${!home ? 'on' : ''}" data-action="mode" data-v="gym">🏋️ Gym</button>
-      <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">🏠 Home + backpack</button>
+      <button type="button" class="${!home ? 'on' : ''}" data-action="mode" data-v="gym">Gym</button>
+      <button type="button" class="${home ? 'on' : ''}" data-action="mode" data-v="home">Home (no equipment)</button>
     </div>
     ${home ? `
       <div class="wk-list">
@@ -775,7 +786,6 @@ function viewTrain() {
           const mins = estMinutes(defaultItems(d));
           return `<button class="wk-row ${isToday ? 'today' : ''} ${done ? 'done' : ''}" data-action="plan" data-day="${d.id}" type="button">
             <span class="wk-dow">${DOW[d.day]}</span>
-            <span class="wk-emoji">${d.emoji}</span>
             <span class="wk-main"><b>${esc(d.name)}</b><small>${d.exercises.length} exercises · ~${mins} min</small></span>
             <span class="wk-state">${done ? '<span class="badge">✓ Done</span>' : isToday ? '<span class="badge today">Today</span>' : ''}</span>
             <span class="chev">›</span>
@@ -828,7 +838,7 @@ function finishWorkout() {
     return confirmSheet('No sets logged. Discard this workout?', 'Discard', () => { S.active = null; save(); viewTrain(); });
   }
   S.workouts.push({ id: uid(), date: a.date, dayId: a.dayId, dayName: a.dayName, exercises });
-  S.active = null; save(); stopRest(); toast('Workout saved 💪'); viewTrain();
+  S.active = null; save(); stopRest(); toast('Workout saved'); viewTrain();
 }
 
 /* ======================================================================
@@ -918,7 +928,7 @@ function holdHTML(a, def) {
       <svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="88" class="trk"/><circle id="g-hold-ring" cx="100" cy="100" r="88" class="prg" stroke-dasharray="${C88.toFixed(1)}" style="stroke-dashoffset:${(C88 * (1 - pct)).toFixed(1)}"/></svg>
       <div class="g-hold-t"><div class="g-big num" id="g-hold-t">${t}</div><div class="muted">seconds · goal ${def.lo}–${def.hi}</div></div>
     </div>
-    <button class="btn block ${a.holdStart ? 'danger' : 'primary'} g-holdbtn" data-g="hold" type="button">${a.holdStart ? '■ Stop' : t ? '↺ Restart hold' : '▶ Start hold'}</button>`;
+    <button class="btn block ${a.holdStart ? 'danger' : 'primary'} g-holdbtn" data-g="hold" type="button">${a.holdStart ? 'Stop' : t ? 'Restart hold' : 'Start hold'}</button>`;
 }
 
 function renderWork(el) {
@@ -927,7 +937,7 @@ function renderWork(el) {
   const sets = a.exercises[i].sets; const sg = suggestion(def);
   const imgs = bw ? HOME_EX[def.varId].images : null;
   const nx = nextPos(a);
-  const nextTxt = nx ? (nx.ex === i ? `set ${nx.set + 1} of this` : activeDef(nx.ex).name) : 'finish 🎉';
+  const nextTxt = nx ? (nx.ex === i ? `set ${nx.set + 1} of this` : activeDef(nx.ex).name) : 'finish';
   const range = def.lo === def.hi ? `${def.lo}` : `${def.lo}–${def.hi}`;
   const step = def.inc > 0 ? def.inc : 2.5;
   el.innerHTML = `${gHeader(a)}
@@ -937,7 +947,7 @@ function renderWork(el) {
         : `<div class="g-photo gym"><svg viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 9.5v5M21 9.5v5M6 12h12"/></svg></div>`}
       <div class="g-name-row">
         <div><div class="g-name">${esc(def.name)}</div><div class="muted">Set ${j + 1} of ${sets.length} · target ${range}${sec ? ' s' : ' reps'}</div></div>
-        ${bw && def.options.length > 1 ? `<label class="g-var"><span>Change${sg.next ? ' ⬆' : ''}</span><select data-gvar="${i}" aria-label="Change variation">${def.options.map((id) => `<option value="${id}" ${id === def.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' ⬆ level up' : ''}</option>`).join('')}</select></label>` : ''}
+        ${bw && def.options.length > 1 ? `<label class="g-var"><span>Change${sg.next ? ' ↑' : ''}</span><select data-gvar="${i}" aria-label="Change variation">${def.options.map((id) => `<option value="${id}" ${id === def.varId ? 'selected' : ''}>${esc(HOME_EX[id].name)}${id === sg.next ? ' (level up)' : ''}</option>`).join('')}</select></label>` : ''}
       </div>
       ${sec ? holdHTML(a, def) : `
         ${!bw || def.load ? `<div class="g-weight"><button data-g="w" data-d="-${step}" type="button" aria-label="Less weight">−</button><div><b class="num" id="g-w">${a.draft.w === '' ? '—' : a.draft.w}</b> kg</div><button data-g="w" data-d="${step}" type="button" aria-label="More weight">+</button></div>` : ''}
@@ -1014,7 +1024,7 @@ function renderSummary(el) {
   el.innerHTML = `<div class="g-body g-sum">
     <div class="g-check"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg></div>
     <h1 class="large-title">Workout complete</h1>
-    <div class="muted">${esc(a.dayName)}${S.profile.name ? ` · nice work, ${esc(S.profile.name)} 💪` : ' · nice work 💪'}</div>
+    <div class="muted">${esc(a.dayName)}${S.profile.name ? ` · nice work, ${esc(S.profile.name)}` : ' · nice work'}</div>
     <div class="g-stats">
       <div><b class="num">${mins}</b><span>minutes</span></div>
       <div><b class="num">${done.length}</b><span>sets</span></div>
@@ -1240,7 +1250,7 @@ function viewWeight() {
       <h2>Entries</h2>
       ${dates.length ? `<div class="list">${dates.slice(0, 21).map((d) => `
         <div class="item"><div class="grow">${esc(fmtDate(d))}</div><b class="num">${S.weights[d]} kg</b>
-        <button class="icon-btn" aria-label="Delete ${esc(d)}" data-action="del-weight" data-d="${d}" type="button">🗑</button></div>`).join('')}</div>` : `<div class="empty">No weigh-ins yet.</div>`}
+        <button class="icon-btn" aria-label="Delete ${esc(d)}" data-action="del-weight" data-d="${d}" type="button">${ICON(I.trash)}</button></div>`).join('')}</div>` : `<div class="empty">No weigh-ins yet.</div>`}
     </div>`;
   bindChart();
 }
@@ -1418,7 +1428,7 @@ function playWelcome() {
   else {
     const days = S.trainMode === 'home' ? WEEK : PROGRAM;
     const trained = S.workouts.some((x) => x.date === today());
-    sub = trained ? 'Great work today. Now eat up 🍛' : `Up next: ${days[nextDayIndex(days)].name} 💪`;
+    sub = trained ? 'Great work today. Now eat up.' : `Up next: ${days[nextDayIndex(days)].name}`;
   }
   $('#wl-greet').textContent = name ? (h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening') : 'Welcome to';
   $('#wl-name').textContent = name || 'BulkUp';
