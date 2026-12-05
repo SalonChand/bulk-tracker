@@ -17,6 +17,8 @@ const DEFAULT = {
   homeChoice: {},        // home slot key -> chosen variation id
   hideInstall: false,    // dismissed the iPhone install tip
   dayPrefs: {},          // per-workout choices from the options screen
+  water: {},             // date -> glasses
+  sleep: {},             // date -> hours slept the night before
 };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -343,6 +345,8 @@ function viewHome() {
       <div class="week" style="margin-top:14px">${week.map((d) => `<div class="d ${d.isToday ? 'today' : ''}">${'SMTWTFS'[parseD(d.d).getDay()]}<span class="dot ${d.on ? 'on' : ''}">${d.on ? '✓' : ''}</span></div>`).join('')}</div>
       <div class="muted small" style="margin-top:10px">2 of 3 missions keeps your streak alive · best ${ps.streak.best} days</div>
     </div>
+
+    ${wsCardHTML()}
 
     <div class="card rings-card tap" data-action="goto" data-tab="today" role="button" aria-label="Open food log">
       ${ringsSVG([
@@ -1041,6 +1045,15 @@ function renderSummary(el) {
       <div><b class="num">${reps}</b><span>reps</span></div>
     </div>
     ${held ? `<div class="muted">Plus ${held} seconds of holds</div>` : ''}
+    ${(() => {
+      const prev = personalRecords();
+      const fresh = a.exercises.map((e) => {
+        const done = { ...e, sets: e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) || 0, r: num(s.r) || 0 })) };
+        const v = bestOf(done); const p = prev[e.name];
+        return v && p && v > p.v ? { name: e.name, v, was: p.v, unit: unitOf(e) } : null;
+      }).filter(Boolean);
+      return fresh.length ? `<div class="card pr-new"><div class="eyebrow">New personal record${fresh.length > 1 ? 's' : ''}</div>${fresh.map((f) => `<div class="row between"><span>${esc(f.name)}</span><b>${fmtBest(f.v, f.unit)} <span class="muted small">was ${f.was}</span></b></div>`).join('')}</div>` : '';
+    })()}
     <button class="btn go block g-done" data-g="save" type="button">Save workout</button>
   </div>`;
 }
@@ -1151,6 +1164,274 @@ $('#rest-stop').onclick = stopRest;
 $('#rest-add').onclick = () => { if (restTick) restEnd += 30000; else startRest(30); };
 
 /* ======================================================================
+   PROGRESS: photos + stats (Weight lives in viewWeight below)
+   ====================================================================== */
+let progSeg = 'weight';
+const segBar = () => `<div class="seg" role="group" aria-label="Progress section">
+  ${[['weight', 'Weight'], ['photos', 'Photos'], ['stats', 'Stats']].map(([k, l]) => `<button type="button" class="${progSeg === k ? 'on' : ''}" data-action="prog" data-v="${k}">${l}</button>`).join('')}
+</div>`;
+
+/* ---------- Water + sleep (Home card) ---------- */
+const WATER_GOAL = 8;
+const DROP = '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>';
+function sleepAvg() {
+  const vals = []; for (let i = 0; i < 7; i++) { const v = S.sleep?.[addDays(today(), -i)]; if (v != null) vals.push(v); }
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+function wsCardHTML() {
+  const td = today(); const w = S.water?.[td] || 0; const sl = S.sleep?.[td];
+  const avg = sleepAvg();
+  const drops = Array.from({ length: WATER_GOAL }, (_, i) => `<svg class="drop ${i < w ? 'on' : ''}" viewBox="0 0 24 24" aria-hidden="true">${DROP}</svg>`).join('');
+  return `<div class="card ws" id="ws-card">
+    <div class="ws-col">
+      <div class="eyebrow">Water</div>
+      <div class="ws-v"><b class="num">${w}</b><span> / ${WATER_GOAL} glasses</span></div>
+      <div class="drops" aria-label="${w} of ${WATER_GOAL} glasses">${drops}</div>
+      <div class="ws-btns"><button class="btn sm" data-ws="water" data-d="-1" type="button" aria-label="One glass less" ${w ? '' : 'disabled'}>−</button><button class="btn sm primary" data-ws="water" data-d="1" type="button">+ Glass</button></div>
+    </div>
+    <div class="ws-col">
+      <div class="eyebrow">Sleep last night</div>
+      <div class="ws-v"><b class="num">${sl != null ? sl : '—'}</b><span> hours</span></div>
+      <div class="muted small ws-note">${avg != null ? `7-day avg ${r1(avg)} h${avg < 7 ? ' · aim for 7–9' : ''}` : 'Aim for 7–9 hours'}</div>
+      <div class="ws-btns"><button class="btn sm" data-ws="sleep" data-d="-0.5" type="button" aria-label="Half an hour less">−</button><button class="btn sm" data-ws="sleep" data-d="0.5" type="button" aria-label="Half an hour more">+</button></div>
+    </div>
+  </div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ws]'); if (!b) return;
+  const td = today(); const d = Number(b.dataset.d);
+  if (b.dataset.ws === 'water') { (S.water ||= {})[td] = Math.max(0, Math.min(20, (S.water[td] || 0) + d)); if (S.water[td] === WATER_GOAL && d > 0) toast('Water goal reached'); }
+  else { (S.sleep ||= {})[td] = Math.max(0, Math.min(14, (S.sleep[td] ?? 7 - d) + d)); }
+  save(); const c = $('#ws-card'); if (c) c.outerHTML = wsCardHTML();
+});
+
+/* ---------- Photos (IndexedDB, on this phone only) ---------- */
+const PDB = {
+  db: null,
+  open() {
+    return (this.db ||= new Promise((res, rej) => {
+      const r = indexedDB.open('bulkup-photos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => { const t = db.transaction('photos', mode); const q = fn(t.objectStore('photos')); t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); });
+  },
+  all() { return this.tx('readonly', (s) => s.getAll()); },
+  put(o) { return this.tx('readwrite', (s) => s.put(o)); },
+  del(id) { return this.tx('readwrite', (s) => s.delete(id)); },
+};
+let photoPose = 'front';
+let photoURLs = [];
+const POSES = [['front', 'Front'], ['side', 'Side'], ['back', 'Back']];
+
+function compressImage(file, max = 1080) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('compress'))), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('read')); };
+    img.src = url;
+  });
+}
+const objURL = (blob) => { const u = URL.createObjectURL(blob); photoURLs.push(u); return u; };
+
+async function viewPhotos() {
+  photoURLs.forEach((u) => URL.revokeObjectURL(u)); photoURLs = [];
+  let photos = [];
+  try { photos = (await PDB.all()).sort((a, b) => (a.date === b.date ? b.created - a.created : a.date < b.date ? 1 : -1)); } catch { /* private mode etc. */ }
+  if (tab !== 'weight' || progSeg !== 'photos') return; // user moved on while loading
+  const ofPose = photos.filter((p) => p.pose === photoPose).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const byDate = {}; photos.forEach((p) => (byDate[p.date] ||= []).push(p));
+  const first = ofPose[0], last = ofPose[ofPose.length - 1];
+  view.innerHTML = `${segBar()}
+    <div class="card stack">
+      <div class="row between"><h2 style="margin:0">Progress photos</h2><span class="muted small">${photos.length} saved</span></div>
+      <div class="seg">${POSES.map(([k, l]) => `<button type="button" class="${photoPose === k ? 'on' : ''}" data-action="pose" data-v="${k}">${l}</button>`).join('')}</div>
+      <label class="btn primary block photo-add">Take or add ${photoPose} photo<input id="photo-input" type="file" accept="image/*" hidden></label>
+      <p class="muted small" style="margin:0">Same spot, same light, every Sunday morning before eating. Photos stay on this phone only. They aren't part of the export backup.</p>
+    </div>
+    ${ofPose.length >= 2 ? `<div class="card stack">
+      <div class="row between"><h2 style="margin:0">Before / after</h2><span class="muted small">${daysBetween(first.date, last.date)} days apart</span></div>
+      <div class="grid2">
+        <label>Before<select id="cmp-a">${ofPose.map((p, i) => `<option value="${p.id}" ${i === 0 ? 'selected' : ''}>${esc(fmtDate(p.date))}</option>`).join('')}</select></label>
+        <label>After<select id="cmp-b">${ofPose.map((p, i) => `<option value="${p.id}" ${i === ofPose.length - 1 ? 'selected' : ''}>${esc(fmtDate(p.date))}</option>`).join('')}</select></label>
+      </div>
+      <div class="compare" id="compare">
+        <img id="cmp-img-b" src="${objURL(last.blob)}" alt="After">
+        <img id="cmp-img-a" class="top" src="${objURL(first.blob)}" alt="Before">
+        <div class="cmp-line" id="cmp-line"></div>
+        <span class="cmp-tag l">Before</span><span class="cmp-tag r">After</span>
+        <input id="cmp-range" type="range" min="0" max="100" value="50" aria-label="Drag to compare">
+      </div>
+    </div>` : ofPose.length === 1 ? '<div class="card muted small">Add another ' + photoPose + ' photo next week to unlock the before/after slider.</div>' : ''}
+    ${Object.keys(byDate).length ? Object.keys(byDate).sort().reverse().map((d) => `
+      <div class="section-label">${esc(fmtDate(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</div>
+      <div class="photo-grid">${byDate[d].map((p) => `<button class="photo-tile" data-photo="${p.id}" type="button"><img src="${objURL(p.blob)}" alt="${p.pose} photo"><span>${esc(p.pose)}</span></button>`).join('')}</div>`).join('')
+      : '<div class="card empty">No photos yet. Your first one is the most valuable later.</div>'}`;
+
+  $('#photo-input').addEventListener('change', async (e) => {
+    const files = [...e.target.files]; if (!files.length) return;
+    toast('Saving photo…');
+    try {
+      for (const f of files) { const blob = await compressImage(f); await PDB.put({ id: uid(), date: today(), pose: photoPose, created: Date.now(), blob }); }
+      toast('Photo saved'); viewPhotos();
+    } catch { toast('Could not save that photo'); }
+  });
+  const range = $('#cmp-range');
+  if (range) {
+    const set = () => { $('#cmp-img-a').style.clipPath = `inset(0 ${100 - range.value}% 0 0)`; $('#cmp-line').style.left = `${range.value}%`; };
+    range.addEventListener('input', set); set();
+    const pick = (sel, img) => sel.addEventListener('change', () => { const p = ofPose.find((x) => x.id === sel.value); if (p) img.src = objURL(p.blob); });
+    pick($('#cmp-a'), $('#cmp-img-a')); pick($('#cmp-b'), $('#cmp-img-b'));
+  }
+  view.querySelectorAll('[data-photo]').forEach((btn) => btn.addEventListener('click', () => {
+    const p = photos.find((x) => x.id === btn.dataset.photo); if (!p) return;
+    const u = objURL(p.blob);
+    openSheet(`
+      <div class="row between"><h3>${esc(p.pose[0].toUpperCase() + p.pose.slice(1))} · ${esc(fmtDate(p.date))}</h3><button class="icon-btn" data-close aria-label="Close" type="button">✕</button></div>
+      <img class="photo-full" src="${u}" alt="${p.pose} photo">
+      <div class="grid2"><a class="btn" href="${u}" download="bulkup-${p.date}-${p.pose}.jpg" style="text-align:center;text-decoration:none">Save to phone</a><button class="btn danger" id="ph-del" type="button">Delete</button></div>`, (b) => {
+      $('#ph-del', b).onclick = () => { closeSheet(); confirmSheet('Delete this photo?', 'Delete', async () => { await PDB.del(p.id); viewPhotos(); }); };
+    });
+  }));
+}
+
+/* ---------- Stats & records ---------- */
+const GYM_GROUP = (n) => (/bench|incline dumbbell press|push-up/i.test(n) ? 'Chest' : /row|pulldown|pull-up/i.test(n) ? 'Back' : /overhead|shoulder|lateral|rear-delt/i.test(n) ? 'Shoulders' : /curl|triceps|pushdown|extension/i.test(n) && !/leg/i.test(n) ? 'Arms' : /hip thrust|bridge|glute/i.test(n) ? 'Glutes' : /plank|crunch|knee raise/i.test(n) ? 'Abs' : 'Legs');
+const NAME_TO_EX = () => { const m = {}; Object.values(HOME_EX).forEach((v) => { m[v.name] = v; }); return m; };
+function groupOf(e, byName) {
+  const v = (e.varId && HOME_EX[e.varId]) || byName[e.name];
+  if (v) { const g = MUSCLE_GROUP(v.muscles[0] || ''); return g === 'Glutes & back' ? (/glutes/.test(v.muscles[0]) ? 'Glutes' : 'Back') : g; }
+  return GYM_GROUP(e.name);
+}
+const unitOf = (e) => e.unit || 'kg';
+const bestOf = (e) => Math.max(0, ...e.sets.map((s) => (unitOf(e) === 'kg' ? (s.w || 0) : (s.r || 0))));
+const fmtBest = (v, unit) => (unit === 'sec' ? `${v} s` : unit === 'kg' ? `${v} kg` : `${v} reps`);
+
+function personalRecords(workouts = S.workouts) {
+  const pr = {};
+  workouts.forEach((w) => w.exercises.forEach((e) => {
+    const v = bestOf(e); if (!v) return;
+    const cur = pr[e.name];
+    if (!cur || v > cur.v) pr[e.name] = { name: e.name, v, unit: unitOf(e), date: w.date, varId: e.varId };
+  }));
+  return pr;
+}
+
+let statEx = null;
+function lineChartSVG(pts, unit) {
+  const W = 340, H = 180, L = 36, R = 12, T = 12, B = 24;
+  const vals = pts.map((p) => p.v); let min = Math.min(...vals), max = Math.max(...vals);
+  if (min === max) { min -= 1; max += 1; } const pad = (max - min) * 0.12; min = Math.max(0, min - pad); max += pad;
+  const n = pts.length; const x = (k) => L + (n === 1 ? (W - L - R) / 2 : (k / (n - 1)) * (W - L - R)); const y = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+  const grid = [0, 1, 2, 3].map((k) => { const v = min + (k / 3) * (max - min); return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="var(--text-secondary)">${Math.round(v)}</text>`; }).join('');
+  const path = pts.map((p, k) => `${k ? 'L' : 'M'}${x(k).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const best = Math.max(...vals);
+  lineChartSVG.meta = { pts, x, y, W, H, unit };
+  return `<div class="chart-wrap" id="stat-chart">
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Best set per workout">
+      ${grid}
+      <text x="${L}" y="${H - 6}" font-size="10" fill="var(--text-secondary)">${esc(fmtDate(pts[0].d, { day: 'numeric', month: 'short' }))}</text>
+      <text x="${W - R}" y="${H - 6}" font-size="10" text-anchor="end" fill="var(--text-secondary)">${esc(fmtDate(pts[n - 1].d, { day: 'numeric', month: 'short' }))}</text>
+      ${n > 1 ? `<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
+      ${pts.map((p, k) => `<circle cx="${x(k)}" cy="${y(p.v)}" r="${p.v === best ? 5 : 4}" fill="${p.v === best ? 'var(--accent-2)' : 'var(--accent)'}" stroke="var(--surface-1)" stroke-width="2"/>`).join('')}
+      <line id="st-x" y1="${T}" y2="${H - B}" stroke="var(--text-secondary)" stroke-dasharray="3 3" visibility="hidden"/>
+    </svg>
+    <div class="tooltip" id="st-tip" hidden></div>
+  </div>`;
+}
+function bindStatChart() {
+  const wrap = $('#stat-chart'); if (!wrap) return;
+  const svg = $('svg', wrap), tip = $('#st-tip'), xh = $('#st-x'); const { pts, x, y, W, H, unit } = lineChartSVG.meta;
+  const move = (e) => {
+    const r = svg.getBoundingClientRect(); const sx = ((e.clientX - r.left) / r.width) * W;
+    let k = 0, bd = Infinity; pts.forEach((p, i) => { const d = Math.abs(x(i) - sx); if (d < bd) { bd = d; k = i; } });
+    xh.setAttribute('x1', x(k)); xh.setAttribute('x2', x(k)); xh.setAttribute('visibility', 'visible');
+    tip.hidden = false; tip.innerHTML = `<b>${esc(fmtDate(pts[k].d))}</b><br>Best set: ${fmtBest(pts[k].v, unit)}`;
+    tip.style.left = `${(x(k) / W) * r.width}px`; tip.style.top = `${(y(pts[k].v) / H) * r.height}px`;
+  };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointerleave', () => { tip.hidden = true; xh.setAttribute('visibility', 'hidden'); });
+}
+
+function viewStats() {
+  const ws = S.workouts; const byName = NAME_TO_EX();
+  if (!ws.length) { view.innerHTML = `${segBar()}<div class="card empty">Finish your first workout to see stats and records here.</div>`; return; }
+  const allSets = ws.flatMap((w) => w.exercises.flatMap((e) => e.sets.map((s) => ({ ...s, unit: unitOf(e) }))));
+  const reps = allSets.filter((s) => s.unit !== 'sec').reduce((n, s) => n + (s.r || 0), 0);
+  const held = allSets.filter((s) => s.unit === 'sec').reduce((n, s) => n + (s.r || 0), 0);
+  const td = today(); const wkStart = addDays(td, -6);
+  const thisWeek = ws.filter((w) => w.date >= wkStart).length, lastWeek = ws.filter((w) => w.date >= addDays(td, -13) && w.date < wkStart).length;
+
+  // sets per muscle group, last 7 days
+  const GROUPS = ['Chest', 'Back', 'Shoulders', 'Arms', 'Abs', 'Legs', 'Glutes'];
+  const vol = Object.fromEntries(GROUPS.map((g) => [g, 0]));
+  ws.filter((w) => w.date >= wkStart).forEach((w) => w.exercises.forEach((e) => { const g = groupOf(e, byName); vol[g] = (vol[g] || 0) + e.sets.length; }));
+  const vmax = Math.max(20, ...Object.values(vol));
+
+  // records
+  const pr = Object.values(personalRecords()).sort((a, b) => (a.date < b.date ? 1 : -1));
+
+  // exercise progress chart
+  const counts = {}; ws.forEach((w) => w.exercises.forEach((e) => { counts[e.name] = (counts[e.name] || 0) + 1; }));
+  const names = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  if (!statEx || !counts[statEx]) statEx = names[0];
+  const pts = []; let unit = 'reps';
+  ws.slice().sort((a, b) => (a.date < b.date ? -1 : 1)).forEach((w) => w.exercises.filter((e) => e.name === statEx).forEach((e) => { unit = unitOf(e); pts.push({ d: w.date, v: bestOf(e) }); }));
+  const shown = pts.slice(-30);
+
+  // 12-week calendar (columns = weeks, rows = Sun..Sat)
+  const trained = new Set(ws.map((w) => w.date));
+  const calStart = addDays(td, -parseD(td).getDay() - 7 * 11);
+  const cal = Array.from({ length: 12 }, (_, c) => Array.from({ length: 7 }, (_, r) => { const d = addDays(calStart, c * 7 + r); return { d, on: trained.has(d), future: d > td, today: d === td }; }));
+
+  view.innerHTML = `${segBar()}
+    <div class="stat-tiles">
+      <div class="card"><b class="num">${ws.length}</b><span>workouts</span></div>
+      <div class="card"><b class="num">${fmtN(reps)}</b><span>total reps</span></div>
+      <div class="card"><b class="num">${held >= 60 ? `${Math.round(held / 60)}m` : `${held}s`}</b><span>planks held</span></div>
+      <div class="card"><b class="num">${thisWeek}</b><span>this week${lastWeek ? ` · ${lastWeek} last` : ''}</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Exercise progress</h2>
+      <label style="margin-bottom:10px">Exercise<select id="stat-ex">${names.map((n) => `<option ${n === statEx ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      ${shown.length ? lineChartSVG(shown, unit) : ''}
+      <div class="muted small" style="margin-top:6px">Best set per workout${unit === 'kg' ? ' (kg)' : unit === 'sec' ? ' (seconds)' : ' (reps)'}. Orange dot = your record.</div>
+    </div>
+
+    <div class="card">
+      <div class="row between" style="margin-bottom:12px"><h2 style="margin:0">Sets per muscle</h2><span class="muted small">last 7 days</span></div>
+      <div class="vol">${GROUPS.map((g) => `
+        <div class="vol-row"><span class="vol-k">${g}</span>
+          <span class="vol-bar"><i class="vol-band" style="left:${(10 / vmax) * 100}%;width:${(10 / vmax) * 100}%"></i><i class="vol-fill ${vol[g] >= 10 ? 'ok' : ''}" style="width:${(vol[g] / vmax) * 100}%"></i></span>
+          <span class="vol-v num">${vol[g]}</span></div>`).join('')}</div>
+      <div class="muted small" style="margin-top:10px">Shaded zone = 10–20 sets a week, the range research links to the most growth.</div>
+    </div>
+
+    <div class="card">
+      <h2>Personal records</h2>
+      <div class="list">${pr.slice(0, 12).map((p) => `
+        <div class="item"><div class="grow"><div class="name">${esc(p.name)}</div><div class="muted small">${esc(fmtDate(p.date))}</div></div><b class="num pr-v">${fmtBest(p.v, p.unit)}</b></div>`).join('')}</div>
+    </div>
+
+    <div class="card">
+      <div class="row between" style="margin-bottom:12px"><h2 style="margin:0">Training calendar</h2><span class="muted small">12 weeks</span></div>
+      <div class="cal">${cal.map((col) => `<div class="cal-col">${col.map((c) => `<i class="${c.on ? 'on' : ''} ${c.future ? 'future' : ''} ${c.today ? 'today' : ''}" title="${esc(c.d)}"></i>`).join('')}</div>`).join('')}</div>
+      <div class="muted small" style="margin-top:8px">Each square is a day (Sun at top). Green = trained.</div>
+    </div>`;
+  $('#stat-ex').addEventListener('change', (e) => { statEx = e.target.value; viewStats(); });
+  bindStatChart();
+}
+
+/* ======================================================================
    WEIGHT
    ====================================================================== */
 function windowAvg(endDate, days = 7, min = 3) {
@@ -1240,11 +1521,13 @@ function bindChart() {
 }
 
 function viewWeight() {
-  setHeader('Weight');
+  setHeader('Progress');
+  if (progSeg === 'photos') { view.innerHTML = `${segBar()}<div class="empty">Loading photos…</div>`; return viewPhotos(); }
+  if (progSeg === 'stats') return viewStats();
   const dates = Object.keys(S.weights).sort().reverse();
   const lastW = dates.length ? S.weights[dates[0]] : S.profile.weight;
   const wc = weeklyCheck();
-  view.innerHTML = `
+  view.innerHTML = `${segBar()}
     <div class="card stack">
       <h2 style="margin:0">Log weight</h2>
       <p class="muted small" style="margin:0">Weigh every morning after the toilet and before eating. The weekly average matters, not any single day.</p>
@@ -1381,6 +1664,8 @@ document.addEventListener('click', (e) => {
     case 'add-set': { const sets = S.active.exercises[+el.dataset.ex].sets; const last = sets[sets.length - 1]; sets.push({ w: last?.w ?? '', r: '', done: false }); save(); viewSession(); break; }
     case 'rm-set': { const sets = S.active.exercises[+el.dataset.ex].sets; if (sets.length > 1) sets.pop(); save(); viewSession(); break; }
     case 'finish': finishWorkout(); break;
+    case 'prog': progSeg = el.dataset.v; window.scrollTo(0, 0); viewWeight(); break;
+    case 'pose': photoPose = el.dataset.v; viewPhotos(); break;
     case 'mode': S.trainMode = el.dataset.v; plan = null; save(); viewTrain(); break;
     case 'plan': openPlan(el.dataset.day); break;
     case 'guide': guideSheet(el.dataset.id); break;
